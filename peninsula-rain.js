@@ -1,5 +1,5 @@
 // Peninsula Rain: a Home Screen and Lock Screen widget for the free Scriptable app.
-// Tap a day in the widget to see its rain by time of day.
+// Tap the widget to see today's rain by time of day. Buttons on that page open the other days.
 // To change the place, long-press the widget, tap Edit Widget, and type a place below into Parameter.
 // For the three models side by side on a large widget, type Advanced, or San Jose, Advanced.
 // Personal, noncommercial use. Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF and Google.
@@ -19,7 +19,7 @@
 // of Models. It is a separate forecast: the widget's daily numbers never use it.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 6
+const VERSION = 7
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -407,9 +407,9 @@ function put(where, words, font, color = WHITE) {
 }
 
 // What a tap opens. The place goes along, because the app can't see the widget's Parameter.
-function dayLink(f, day, advanced) {
+function pageLink(f, advanced) {
   const run = URLScheme.forRunningScript()
-  return run + (run.includes("?") ? "&" : "?") + "place=" + encodeURIComponent(f.place) + "&day=" + day.key + (advanced ? "&view=advanced" : "")
+  return run + (run.includes("?") ? "&" : "?") + "place=" + encodeURIComponent(f.place) + (advanced ? "&view=advanced" : "")
 }
 
 // Text in a box of fixed width, so columns line up. iOS keeps at least 8 points for each flexible
@@ -463,7 +463,7 @@ function title(w, f, right, size = 11) {
   put(row, right, Font.systemFont(size), SOFT)
 }
 
-function medium(f, advanced) {
+function medium(f) {
   const w = base()
   const days = f.days.slice(0, 7)
   title(w, f, "Open-Meteo.com, © 2024-6 Google LLC", 9)
@@ -485,7 +485,6 @@ function medium(f, advanced) {
     const r = d.blend
     const col = row.addStack()
     col.layoutVertically()
-    col.url = dayLink(f, d, advanced)
     cell(col, percent(r), wide, Font.semiboldSystemFont(12), WHITE)
     col.addSpacer(3)
     const line = col.addStack()
@@ -542,7 +541,6 @@ function large(f) {
     const r = d.blend
     const row = w.addStack()
     row.centerAlignContent()
-    row.url = dayLink(f, d, false)
     cell(row, d.label, dayWide, Font.semiboldSystemFont(14 - less), WHITE, "left")
     cell(row, d.date, dateWide, Font.systemFont(11 - less), SOFT, "left")
     cell(row, percent(r), chanceWide, Font.semiboldSystemFont(15 - less), WHITE, "right")
@@ -560,7 +558,7 @@ function large(f) {
     if (filled < barWide) tube.addSpacer(barWide - filled)
     cell(row, amount(r), amountWide, Font.systemFont(13 - less), WHITE, "right")
   })
-  return largeEnd(w, f, "Tap a day for detail.")
+  return largeEnd(w, f, "Tap for detail.")
 }
 
 // The advanced view: the three models side by side.
@@ -583,7 +581,6 @@ function largeAdvanced(f) {
     w.addSpacer()
     const row = w.addStack()
     row.centerAlignContent()
-    row.url = dayLink(f, d, true)
     cell(row, d.label, dayWide, Font.semiboldSystemFont(13 - less), WHITE, "left")
     cell(row, d.date, dateWide, Font.systemFont(10 - less), SOFT)
     for (const r of d.rain) {
@@ -591,7 +588,7 @@ function largeAdvanced(f) {
       cell(row, amount(r), amountWide, Font.systemFont(11 - less), SOFT, "right")
     }
   })
-  return largeEnd(w, f, "Tap a day for detail.")
+  return largeEnd(w, f, "Tap for detail.")
 }
 
 function lockScreen(f, family) {
@@ -751,7 +748,7 @@ let D=__DATA__
 const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
 const paint=(e,b)=>{e.style.background="rgba(56,132,206,"+(0.13+0.87*b.shade).toFixed(2)+")";add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount)}
-let day=D.day,view=D.view
+let day=D.days[0].key,view=D.view
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
 $("title").textContent=D.place+", "+d.name+" "+d.date
 $("sum").textContent=d.summary
@@ -790,10 +787,10 @@ window.receive=(data,words,done)=>{free(true);if(data){D=data;build()}if(done)$(
 }</script></body></html>`
 
 // Everything the page shows.
-async function pageData(f, wanted, now, advanced, reuse) {
+async function pageData(f, now, advanced, reuse) {
   const [hours, waiting] = await Promise.all([loadHours(f.place, now, reuse), updateWaiting(now)])
   return {
-    place: f.place, day: wanted, view: advanced ? "advanced" : "blend",
+    place: f.place, view: advanced ? "advanced" : "blend",
     loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL, waiting, end: hourName(f.days[0].end),
     hours: hours ? "Hours are the National Weather Service's National Blend of Models, run at " + clock(hours.run) +
       ". It is an automated forecast, so weather.gov can differ. Use it to judge when rain is likely, not to trust an exact hour. " +
@@ -814,7 +811,7 @@ async function refreshed(place) {
   const f = await loadForecast(place, now, JUST_NOW)
   if (!f.ready) return [null, "Couldn't load a forecast. Check your connection and try again."]
   const fresh = f.loaded.filter(m => m && now - m.at < JUST_NOW).length
-  const data = await pageData(f, null, now, false, JUST_NOW)
+  const data = await pageData(f, now, false, JUST_NOW)
   if (!fresh) return [data, "Couldn't reach the forecast service. This is the forecast loaded " + clock(f.at) + "."]
   if (fresh < MODELS.length) return [data, "Some of the forecast is new, but not every model loaded. Try again in a few minutes."]
   return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
@@ -828,8 +825,8 @@ async function updated() {
   return [null, "The new version is installed. Close this page and tap the widget again to use it.", true]
 }
 
-async function showDays(f, wanted, now, advanced) {
-  const data = await pageData(f, wanted, now, advanced, REUSE)
+async function showDays(f, now, advanced) {
+  const data = await pageData(f, now, advanced, REUSE)
   const view = new WebView()
   let work = null
   const answer = async (job, failed) => {
@@ -886,14 +883,14 @@ async function main() {
       retry = HOUR / 2
     } else if (family.startsWith("accessory")) widget = lockScreen(f, family)
     else if (family === "small") widget = small(f)
-    else if (family === "medium") widget = medium(f, advanced)
+    else if (family === "medium") widget = medium(f)
     else widget = advanced ? largeAdvanced(f) : large(f)
   }
   widget.refreshAfterDate = new Date(Math.min(now + retry, dayWindows(now, 1)[0].end + 60000)) // the earliest time; iOS decides the real one
   const ready = forecast && forecast.ready
-  widget.url = ready ? dayLink(forecast, forecast.days[0], advanced) : URLScheme.forRunningScript()
+  widget.url = ready ? pageLink(forecast, advanced) : URLScheme.forRunningScript()
   if (config.runsInWidget) Script.setWidget(widget)
-  else if (ready) await showDays(forecast, query.day, now, advanced)
+  else if (ready) await showDays(forecast, now, advanced)
   else await widget.presentLarge()
   Script.complete()
 }
