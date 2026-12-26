@@ -16,10 +16,11 @@
 // corrected for how past forecasts turned out. The main view blends the three models' results by weight.
 //
 // The day view shows the next day or so by the hour, from the National Weather Service's National Blend
-// of Models. It is a separate forecast: the widget's daily numbers never use it.
+// of Models. The rest of today is added up from those hours too, because the three models' 6-hour blocks
+// can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 7
+const VERSION = 8
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -78,6 +79,9 @@ const HOURLY_MODEL = "ncep_nbm_conus"
 // One hour less, because the run time can update a little before the values do.
 const HOURLY_REACH = 34 * HOUR
 const HOURLY_TOO_OLD = 6 * HOUR // a new run comes every hour
+// How far the remaining hours count as separate chances of rain: 0 is the highest hour alone, 1 is fully
+// separate. Fitted on past forecasts against hourly rain gauges in San Francisco, SFO and San Jose.
+const SEPARATE = 0.57
 const WET_MM = 0.254 // 0.01 in
 const NOISE_MM = -0.5 // the feed has rare values like -0.1; anything lower is bad data
 
@@ -270,15 +274,30 @@ async function loadHours(place, now, reuse) {
   return { run: saved.run, rain }
 }
 
+// What is left of today, from the hour under way to the day's end. Null unless every hour is there.
+function restOfToday(day, now, hours) {
+  if (!hours || day.label !== "Today") return null
+  const left = []
+  for (let h = Math.floor(now / HOUR) * HOUR; h < day.end; h += HOUR) left.push(hours.rain[h])
+  if (!left.length || left.some(r => !r)) return null
+  const chances = left.map(r => r.chance).sort((a, b) => b - a)
+  // One wet hour makes the next likelier, so the hours are not independent, nor is the highest one enough.
+  const dry = chances.slice(1).reduce((a, c) => a * Math.max(1 - c, 0.001) ** SEPARATE, 1 - chances[0])
+  return { inches: left.reduce((a, r) => a + r.inches, 0), chance: 1 - dry }
+}
+
 async function loadForecast(place, now, reuse = REUSE) {
-  const loaded = await Promise.all(MODELS.map(m => loadModel(m, place, now, reuse)))
+  const [hours, ...loaded] = await Promise.all([loadHours(place, now, reuse), ...MODELS.map(m => loadModel(m, place, now, reuse))])
   const days = dayWindows(now, 10).map(d => {
     const rain = loaded.map((f, i) => (f ? dayRain(f.hourly, MODELS[i], place, d) : null))
-    return { ...d, rain, blend: blend(rain) }
+    const mix = blend(rain)
+    const rest = restOfToday(d, now, hours)
+    // main is the number shown for the day everywhere.
+    return { ...d, rain, blend: mix, rest, main: rest || mix }
   })
   const times = loaded.filter(Boolean).map(f => f.at)
   const missing = MODELS.filter((m, i) => !days.some(d => d.rain[i])).map(m => m.label)
-  return { place, days, loaded, missing, ready: days.some(d => d.blend), at: times.length ? Math.min(...times) : null }
+  return { place, days, hours, loaded, missing, ready: days.some(d => d.blend), at: times.length ? Math.min(...times) : null }
 }
 
 // ---------- New versions ----------
@@ -380,11 +399,11 @@ const amount = r => (!r ? "–" : r.inches < 0.005 ? "0" : r.inches.toFixed(2))
 
 // The wettest day in view. The advanced view gives the spread between the models' averages.
 function headline(f, days, advanced) {
-  const known = days.filter(d => d.blend)
+  const known = days.filter(d => d.main)
   if (!known.length) return "No forecast"
-  const top = known.reduce((a, b) => (b.blend.inches > a.blend.inches ? b : a))
-  if (top.blend.inches < 0.05) return "Little or no rain through " + known[known.length - 1].name
-  const all = advanced ? top.rain.filter(Boolean).map(r => r.inches) : [top.blend.inches]
+  const top = known.reduce((a, b) => (b.main.inches > a.main.inches ? b : a))
+  if (top.main.inches < 0.05) return "Little or no rain through " + known[known.length - 1].name
+  const all = advanced && !top.rest ? top.rain.filter(Boolean).map(r => r.inches) : [top.main.inches]
   const low = Math.min(...all).toFixed(1)
   const high = Math.max(...all).toFixed(1)
   const name = top.label === "Today" ? "Rest of today" : top.name
@@ -442,8 +461,8 @@ function small(f) {
   const w = base()
   const [today, tomorrow] = f.days
   const height = Device.screenSize().height
-  const r = today.blend
-  const t = tomorrow.blend
+  const r = today.main
+  const t = tomorrow.main
   put(w, f.place, Font.semiboldSystemFont(13))
   put(w, (today.label === "Today" ? "Rest of today " : today.name + " ") + today.date, Font.systemFont(11), SOFT)
   put(w, percent(r), Font.boldSystemFont(height >= 926 ? 30 : 26))
@@ -452,7 +471,7 @@ function small(f) {
   // The smallest widgets have no room for tomorrow's date.
   if (height >= 844) put(w, tomorrow.name + " " + tomorrow.date, Font.systemFont(11), SOFT)
   put(w, (height >= 844 ? "" : tomorrow.name + " ") + percent(t) + ", " + amount(t) + " in", Font.semiboldSystemFont(13))
-  put(w, "Data: Open-Meteo.com", Font.systemFont(9), SOFT)
+  put(w, (today.rest ? "Today NWS" : "Blend") + ", Open-Meteo.com", Font.systemFont(9), SOFT)
   return w
 }
 
@@ -472,17 +491,17 @@ function medium(f) {
   second.centerAlignContent()
   put(second, headline(f, days), Font.semiboldSystemFont(14), BLUE)
   second.addSpacer()
-  put(second, "3-model blend, inches", Font.systemFont(11), SOFT)
+  put(second, days[0].rest ? "Today from NWS" : "3-model blend, inches", Font.systemFont(11), SOFT)
   w.addSpacer()
   // A full bar is the wettest day, or half an inch if every day is lighter than that.
-  const top = Math.max(0.5, ...days.map(d => (d.blend ? d.blend.inches : 0)))
+  const top = Math.max(0.5, ...days.map(d => (d.main ? d.main.inches : 0)))
   // Medium widgets are taller on larger iPhones.
   const screen = Device.screenSize().height
   const tall = screen >= 926 ? 40 : screen >= 844 ? 28 : 18
   const wide = Math.floor(innerWidth() / days.length)
   const row = w.addStack()
   days.forEach(d => {
-    const r = d.blend
+    const r = d.main
     const col = row.addStack()
     col.layoutVertically()
     cell(col, percent(r), wide, Font.semiboldSystemFont(12), WHITE)
@@ -519,8 +538,10 @@ function largeTop(f, days, advanced) {
 }
 
 function largeEnd(w, f, words) {
+  const today = f.days[0]
+  const from = today.label !== "Today" ? "" : today.rest ? " Today: NWS hours." : " Today: blend only."
   w.addSpacer()
-  put(w, "Loaded " + clock(f.at) + ". Data: Open-Meteo.com", Font.systemFont(10), SOFT)
+  put(w, "Loaded " + clock(f.at) + ". Open-Meteo.com." + from, Font.systemFont(10), SOFT)
   const gap = f.missing.length ? "Without " + f.missing.join(" and ") + ", which didn't load." : words
   put(w, "Google © 2024-6 Google LLC, experimental. " + gap, Font.systemFont(9), SOFT)
   return w
@@ -535,10 +556,10 @@ function large(f) {
   const [dayWide, dateWide, chanceWide, amountWide] = [54 - 4 * less, 58 - 2 * less, 54 - 3 * less, 42 - 2 * less]
   const barWide = inner - dayWide - dateWide - chanceWide - amountWide - 10
   // A full bar is the wettest day, or half an inch if every day is lighter than that.
-  const top = Math.max(0.5, ...days.map(d => (d.blend ? d.blend.inches : 0)))
+  const top = Math.max(0.5, ...days.map(d => (d.main ? d.main.inches : 0)))
   days.forEach((d, i) => {
     if (i) w.addSpacer()
-    const r = d.blend
+    const r = d.main
     const row = w.addStack()
     row.centerAlignContent()
     cell(row, d.label, dayWide, Font.semiboldSystemFont(14 - less), WHITE, "left")
@@ -583,6 +604,11 @@ function largeAdvanced(f) {
     row.centerAlignContent()
     cell(row, d.label, dayWide, Font.semiboldSystemFont(13 - less), WHITE, "left")
     cell(row, d.date, dateWide, Font.systemFont(10 - less), SOFT)
+    if (d.rest) {
+      const wide = (chanceWide + amountWide) * MODELS.length
+      cell(row, percent(d.rest) + ", " + amount(d.rest) + " in, Weather Service", wide, Font.semiboldSystemFont(12 - less), WHITE, "right")
+      return
+    }
     for (const r of d.rain) {
       cell(row, percent(r), chanceWide, Font.semiboldSystemFont(12 - 2 * less), WHITE, "right")
       cell(row, amount(r), amountWide, Font.systemFont(11 - less), SOFT, "right")
@@ -593,8 +619,8 @@ function largeAdvanced(f) {
 
 function lockScreen(f, family) {
   const w = new ListWidget()
-  const r = f.days[0].blend
-  const t = f.days[1].blend
+  const r = f.days[0].main
+  const t = f.days[1].main
   if (family === "accessoryInline") {
     w.addText("Rain " + percent(r) + ", " + amount(r) + " in")
   } else if (family === "accessoryCircular") {
@@ -643,7 +669,7 @@ function hourName(ms) {
 
 // One day as each model's own blocks, which fill it exactly, and as the main view's list: hours from the
 // Weather Service as far as they fill whole 6-hour blocks, then the blend's blocks.
-function dayDetail(f, day, now, hours) {
+function dayDetail(f, day, now) {
   const first = Math.floor(day.start / BLOCK) * BLOCK
   const last = day.end
   const slot = 3 * HOUR
@@ -683,24 +709,27 @@ function dayDetail(f, day, now, hours) {
     mixed.push(b)
     const left = []
     for (let h = Math.max(t, Math.floor(now / HOUR) * HOUR); h < t + BLOCK; h += HOUR) left.push(h)
-    if (hours && !byBlock.length && left.every(h => hours.rain[h])) {
-      for (const h of left) byHour.push({ ...block(h, HOUR, hours.rain[h]), time: named(h), raw: hours.rain[h] })
+    const rain = f.hours && f.hours.rain
+    if (rain && !byBlock.length && left.every(h => rain[h])) {
+      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: named(h), raw: rain[h] })
     } else byBlock.push({ ...b, time: named(t) + " to\n" + named(t + BLOCK), tall: true })
   }
   const parts = []
+  let likeliest = ""
   if (byHour.length) {
     const total = byHour.reduce((a, b) => a + b.inches, 0)
     const top = byHour.reduce((a, b) => (b.raw.chance > a.raw.chance || (b.raw.chance === a.raw.chance && b.inches > a.inches) ? b : a))
+    likeliest = top.raw.chance < 0.1 ? "Little chance of rain in any hour" : "Rain likeliest around " + top.time + ", " + top.chance
     parts.push({
       title: "Weather Service, hour by hour",
-      about: amount({ inches: total }) + " in over these hours. " +
-        (top.raw.chance < 0.1 ? "Little chance of rain in any of them." : "Likeliest around " + top.time + ", " + top.chance + "."),
+      about: day.rest ? "" : amount({ inches: total }) + " in over these hours. " + likeliest + ".",
       rows: byHour.map(({ raw, ...b }) => b),
     })
   }
   if (byBlock.length) parts.push({ title: "3-model blend, 6-hour blocks", about: "", rows: byBlock })
   let summary = "No forecast for this day"
-  if (day.blend) {
+  if (day.rest) summary = likeliest
+  else if (day.blend) {
     const top = mixed.reduce((a, b) => (b.inches > a.inches ? b : a))
     summary = top.inches < 0.01 ? "Blend: little or no rain" :
       "Blend: most rain " + (weekday(top.from) !== day.name ? weekday(top.from) + " " : "") + hourName(top.from) + " to " + hourName(top.to) + ", about " + top.inches.toFixed(2) + " in"
@@ -711,8 +740,9 @@ function dayDetail(f, day, now, hours) {
   const spread = known.length < 2 ? "" : low === high ? "The models agree on " + high + " in." : "The models range from " + low + " to " + high + " in."
   return {
     key: day.key, name: day.name, date: day.date, summary, spread, times, models, parts,
-    chance: percent(day.blend), amount: amount(day.blend) + " in",
-    whole: (day.end - day.start < 24 * HOUR && day.label === "Today" ? "Rest of today" : "Whole day") + ", 3-model blend",
+    chance: percent(day.main), amount: amount(day.main) + " in", rest: !!day.rest,
+    whole: day.rest ? "Rest of today, from the Weather Service hours below" :
+      day.label === "Today" ? "Rest of today, 3-model blend (no hourly forecast right now)" : "Whole day, 3-model blend",
   }
 }
 
@@ -742,7 +772,7 @@ h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-w
 <p class="note" id="about"></p>
 <p class="note">Each box shows the chance of 0.01 in or more and the average rain. Brighter blue means heavier rain per hour. An hour's chance is usually lower than the whole day's.</p>
 <p class="note" id="hours"></p>
-<p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes, and what is left of today, are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
+<p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
 const $=i=>document.getElementById(i)
@@ -752,7 +782,7 @@ let day=D.days[0].key,view=D.view
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
 $("title").textContent=D.place+", "+d.name+" "+d.date
 $("sum").textContent=d.summary
-$("about").textContent=(wide?"Each column is one model, in its own forecast blocks. The line at the top is the blend.":D.recipe+" "+d.spread)+D.missing
+$("about").textContent=(wide?"Each column is one model, in its own forecast blocks. "+(d.rest?"The block under way includes rain that may already have fallen, so no total is given for the rest of today. Tap Blend for that.":"The line at the top is the blend."):d.rest?"":D.recipe+" "+d.spread)+(d.rest&&!wide?"":D.missing)
 for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
 const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
@@ -762,7 +792,7 @@ for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"
 return}
 g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
 add(g,"div")
-for(const m of cols){const h=add(g,"div",m.label,"head");add(h,"span",m.chance);add(h,"span",m.amount)}
+for(const m of cols){const h=add(g,"div",m.label,"head");if(!d.rest){add(h,"span",m.chance);add(h,"span",m.amount)}}
 d.times.forEach((t,i)=>{const[a,b,c]=t.split(" "),e=add(g,"div",a+" "+b,"time");if(c)add(e,"i",c);e.style.gridArea=(i+2)+"/1"})
 cols.forEach((m,c)=>m.blocks.forEach(b=>{const e=add(g,"div","","block");e.style.gridArea=(b.row+2)+"/"+(c+2)+"/span "+b.rows
 paint(e,b)}))}
@@ -787,19 +817,21 @@ window.receive=(data,words,done)=>{free(true);if(data){D=data;build()}if(done)$(
 }</script></body></html>`
 
 // Everything the page shows.
-async function pageData(f, now, advanced, reuse) {
-  const [hours, waiting] = await Promise.all([loadHours(f.place, now, reuse), updateWaiting(now)])
+async function pageData(f, now, advanced) {
+  const hours = f.hours
+  const waiting = await updateWaiting(now)
   return {
     place: f.place, view: advanced ? "advanced" : "blend",
     loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL, waiting, end: hourName(f.days[0].end),
     hours: hours ? "Hours are the National Weather Service's National Blend of Models, run at " + clock(hours.run) +
       ". It is an automated forecast, so weather.gov can differ. Use it to judge when rain is likely, not to trust an exact hour. " +
-      "It is separate from the 3-model blend, so the two can disagree. It covers a bit more than a day; after that come the blend's 6-hour blocks." :
-      "The Weather Service's hourly forecast didn't load or is out of date, so every day shows the blend's 6-hour blocks.",
+      "The chance for the rest of today is worked out from the hours still to come, in a way fitted to past rain gauge readings. " +
+      "Other days' totals are the 3-model blend, so the hours can disagree with them. The hours cover a bit more than a day; after that come the blend's 6-hour blocks." :
+      "The Weather Service's hourly forecast didn't load or is out of date, so every day, today included, shows the 3-model blend and its 6-hour blocks.",
     recipe: "One forecast blended from three models: " + MODELS.map(m => Math.round(m.weight * 100) + "% " + m.label).join(", ") + ".",
     missing: f.missing.length ? " " + f.missing.join(" and ") + " didn't load, so the rest share its weight." : "",
     credits: CREDITS + (UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
-    days: f.days.map(d => dayDetail(f, d, now, hours)),
+    days: f.days.map(d => dayDetail(f, d, now)),
   }
 }
 
@@ -811,7 +843,7 @@ async function refreshed(place) {
   const f = await loadForecast(place, now, JUST_NOW)
   if (!f.ready) return [null, "Couldn't load a forecast. Check your connection and try again."]
   const fresh = f.loaded.filter(m => m && now - m.at < JUST_NOW).length
-  const data = await pageData(f, now, false, JUST_NOW)
+  const data = await pageData(f, now, false)
   if (!fresh) return [data, "Couldn't reach the forecast service. This is the forecast loaded " + clock(f.at) + "."]
   if (fresh < MODELS.length) return [data, "Some of the forecast is new, but not every model loaded. Try again in a few minutes."]
   return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
@@ -826,7 +858,7 @@ async function updated() {
 }
 
 async function showDays(f, now, advanced) {
-  const data = await pageData(f, now, advanced, REUSE)
+  const data = await pageData(f, now, advanced)
   const view = new WebView()
   let work = null
   const answer = async (job, failed) => {
@@ -872,7 +904,7 @@ async function main() {
   const place = Object.keys(PLACES).find(p => p.toLowerCase() === name)
   let widget
   let forecast = null
-  let retry = 2 * HOUR
+  let retry = HOUR // so the rest of today keeps up
   if (!place) {
     widget = message("Unknown place. Use one of: " + Object.keys(PLACES).join(", ") + ". You can add Advanced.")
   } else {
