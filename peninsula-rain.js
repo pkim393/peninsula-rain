@@ -1,0 +1,907 @@
+// Peninsula Rain: a Home Screen and Lock Screen widget for the free Scriptable app.
+// Tap a day in the widget to see its rain by time of day.
+// To change the place, long-press the widget, tap Edit Widget, and type a place below into Parameter.
+// For the three models side by side on a large widget, type Advanced, or San Jose, Advanced.
+// Personal, noncommercial use. Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF and Google.
+// Google v2 is WeatherNext 2. The free feed has only the average of WeatherNext 3, so no rain chance.
+// Copyright 2024-6 Google LLC. By using this information, you agree to the Terms of Use found at
+// https://storage.googleapis.com/weathernext-public/terms-of-use.pdf
+// Changes made: members are totalled by day into an average and a rain chance, those are corrected
+// for past misses, and Google's are blended with the two ECMWF models'.
+//
+// A day runs from 10 PM to 10 PM (11 PM to 11 PM in summer), because the models' 6-hour blocks end
+// there. Splitting the block that crosses midnight would count tomorrow's early rain as today's.
+// Rain math follows the Peninsula Weather app: each ensemble member is totalled over the day first,
+// then averaged. Rain chance starts as the share of members with 0.01 in or more. Whole days are then
+// corrected for how past forecasts turned out. The main view blends the three models' results by weight.
+//
+// The day view shows the next day or so by the hour, from the National Weather Service's National Blend
+// of Models. It is a separate forecast: the widget's daily numbers never use it.
+
+// For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
+const VERSION = 6
+const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
+const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
+const DEFAULT_PLACE = "San Mateo"
+const PLACES = {
+  "San Francisco": [37.768, -122.388],
+  "SFO": [37.619, -122.375],
+  "San Mateo": [37.56, -122.32],
+  "Redwood City": [37.485, -122.236],
+  "Menlo Park": [37.453, -122.182],
+  "Palo Alto": [37.442, -122.143],
+  "San Jose": [37.335, -121.89],
+}
+// Columns, left to right.
+const MODELS = [
+  { id: "ecmwf_ifs025_ensemble", label: "Euro", stepHours: 3, weight: 0.25 },
+  { id: "ecmwf_aifs025_ensemble", label: "Euro AI", stepHours: 6, weight: 0.5 },
+  { id: "google_weathernext2_ensemble", label: "Google v2", stepHours: 6, weight: 0.25 },
+]
+// Weights: over Nov 2025 to Dec 2026, two parts Euro AI to one part Euro missed less than an even split.
+// Google has no past forecasts to test yet, so it gets the smaller share.
+
+// The correction, fitted on past forecasts for whole days, 1 to 8 days ahead, against airport and downtown
+// gauges. Google borrows the Euro AI numbers, untested. The Mac app holds the same numbers.
+const EURO_AI_FIT = {
+  base: -0.4944, odds: 0.9914, oddsLater: 0.0217, later: 0.546,
+  gauge: { sf: 0, sfo: -0.472, sanJose: -0.9769 }, sanJoseAmount: 0.656,
+}
+const FITS = {
+  ecmwf_ifs025_ensemble: {
+    base: -0.6478, odds: 0.9597, oddsLater: -0.0096, later: 0.6365,
+    gauge: { sf: 0, sfo: -0.3349, sanJose: -0.886 }, sanJoseAmount: 0.59,
+  },
+  ecmwf_aifs025_ensemble: EURO_AI_FIT,
+  google_weathernext2_ensemble: EURO_AI_FIT,
+}
+// The gauge each place is corrected against. The others share SFO's model cell.
+const GAUGES = { "San Francisco": "sf", "San Jose": "sanJose" }
+const GOOGLE_TERMS = "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf"
+const CREDITS = "Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF, Google WeatherNext 2 and, for the hours, " +
+  "the National Weather Service's National Blend of Models. " +
+  "Totals, averages, corrections, rain chances and the blend are worked out by this widget.\n\n" +
+  "© 2024-6 Google LLC, whose machine learning models were used to create the experimental data made " +
+  "available under the following licence terms " + GOOGLE_TERMS + ". This data is intended for " +
+  "experimental modelling only and is not intended, validated, or approved for real world use.\n\n" +
+  "By using this information, you agree to the Terms of Use found at " + GOOGLE_TERMS + "\n\n" +
+  "Not an official forecast. For warnings, use weather.gov."
+const ZONE = "America/Los_Angeles"
+const HOUR = 3600000
+const BLOCK = 6 * HOUR
+const MOST_OF_A_DAY = 18 * HOUR // a shorter "rest of today" keeps the raw chance
+const REUSE = 1 * HOUR // a saved forecast younger than this is used as it is
+const JUST_NOW = HOUR / 60 // the same, after a tap on Refresh
+const TOO_OLD = 48 * HOUR // an older one is not shown at all
+const HOURLY_MODEL = "ncep_nbm_conus"
+// Each run has true hourly values for at least 35 hours, then 6-hour totals spread evenly over the hours.
+// One hour less, because the run time can update a little before the values do.
+const HOURLY_REACH = 34 * HOUR
+const HOURLY_TOO_OLD = 6 * HOUR // a new run comes every hour
+const WET_MM = 0.254 // 0.01 in
+const NOISE_MM = -0.5 // the feed has rare values like -0.1; anything lower is bad data
+
+const WHITE = new Color("#FFFFFF")
+const SOFT = new Color("#B4C4DA")
+const BLUE = new Color("#62B0F5")
+const TRACK = new Color("#FFFFFF", 0.14)
+
+// ---------- Time ----------
+
+function localParts(ms) {
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: ZONE, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric",
+    hour: "numeric", minute: "numeric", second: "numeric",
+  })
+  const p = {}
+  for (const x of f.formatToParts(new Date(ms))) p[x.type] = Number(x.value)
+  return p
+}
+
+function localMidnight(year, month, day) {
+  const wall = Date.UTC(year, month - 1, day)
+  const offset = ms => {
+    const p = localParts(ms)
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - ms
+  }
+  const guess = wall - offset(wall)
+  return wall - offset(guess)
+}
+
+// The day under way from now on, then whole days. Each ends at the last 6-hour block edge by local
+// midnight. After 10 PM the first one is tomorrow, so only its own date can call it "Today".
+function dayWindows(now, count) {
+  const p = localParts(now)
+  const end = i => Math.floor(localMidnight(p.year, p.month, p.day + i + 1) / BLOCK) * BLOCK
+  const from = now < end(0) ? 0 : 1
+  const days = []
+  for (let i = from; i < from + count; i++) {
+    const noon = new Date(Date.UTC(p.year, p.month - 1, p.day + i, 12))
+    const name = noon.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })
+    days.push({
+      name,
+      label: i === 0 ? "Today" : name,
+      date: noon.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "2-digit", timeZone: "UTC" }),
+      key: noon.toISOString().slice(0, 10),
+      ahead: i + 1,
+      start: i === from ? now : end(i - 1),
+      end: end(i),
+    })
+  }
+  return days
+}
+
+// ---------- Rain ----------
+
+// Each value covers the stepHours before its time. One that crosses a window's edge counts in proportion.
+// A member with a gap in the window is left out, never counted as dry.
+function rainIn(hourly, stepHours, start, end) {
+  const step = stepHours * HOUR
+  const totals = []
+  for (const [key, values] of Object.entries(hourly)) {
+    if (!/^precipitation(_member\d+)?$/.test(key)) continue
+    let sum = 0
+    let covered = 0
+    hourly.time.forEach((t, i) => {
+      const overlap = Math.min(t * 1000, end) - Math.max(t * 1000 - step, start)
+      if (overlap <= 0 || values[i] === null || values[i] === undefined) return
+      covered += overlap
+      sum += Math.max(0, values[i]) * (overlap / step)
+    })
+    if (Math.abs(covered - (end - start)) < 1000) totals.push(sum)
+  }
+  if (!totals.length) return null
+  return {
+    inches: totals.reduce((a, b) => a + b, 0) / totals.length / 25.4,
+    chance: totals.filter(t => t >= WET_MM - 1e-9).length / totals.length,
+    members: totals.length,
+  }
+}
+
+// San Jose's model cell sits toward the mountains and reads too wet, so its amounts are scaled down.
+function scaled(r, model, place) {
+  return r && { ...r, inches: r.inches * (GAUGES[place] === "sanJose" ? FITS[model.id].sanJoseAmount : 1) }
+}
+
+// One model's day: amounts scaled where needed, and the chance corrected if most of the day is left.
+function dayRain(hourly, model, place, day) {
+  const r = scaled(rainIn(hourly, model.stepHours, day.start, day.end), model, place)
+  if (!r || day.end - day.start < MOST_OF_A_DAY) return r
+  const fit = FITS[model.id]
+  const p = (r.chance * r.members + 0.5) / (r.members + 1) // keeps 0% and 100% finite
+  const odds = Math.log(p / (1 - p))
+  const late = (Math.min(day.ahead, 8) - 4.5) / 3.5
+  const z = fit.base + fit.odds * odds + fit.oddsLater * odds * late + fit.later * late + fit.gauge[GAUGES[place] || "sfo"]
+  return { ...r, chance: 1 / (1 + Math.exp(-z)) }
+}
+
+// The models' results averaged by weight. A model with no data drops out and the others share its weight.
+function blend(rains) {
+  let weight = 0
+  let inches = 0
+  let chance = 0
+  rains.forEach((r, i) => {
+    if (!r) return
+    weight += MODELS[i].weight
+    inches += MODELS[i].weight * r.inches
+    chance += MODELS[i].weight * r.chance
+  })
+  return weight ? { inches: inches / weight, chance: chance / weight } : null
+}
+
+function check(data) {
+  const h = data.hourly
+  const keys = Object.keys(h || {}).filter(k => k.startsWith("precipitation"))
+  if (!keys.length || !h.time.length) throw new Error("no rain data")
+  if (data.hourly_units.precipitation !== "mm") throw new Error("unexpected units")
+  if (keys.some(k => h[k].some(v => v !== null && v < NOISE_MM))) throw new Error("impossible rain amount")
+}
+
+// ---------- Loading ----------
+
+async function loadModel(model, place, now, reuse) {
+  const files = FileManager.local()
+  const path = files.joinPath(files.documentsDirectory(), `peninsula-rain-${place}-${model.id}.json`)
+  let saved = null
+  try {
+    if (files.fileExists(path)) saved = JSON.parse(files.readString(path))
+  } catch (e) {
+    saved = null
+  }
+  if (saved && now - saved.at < reuse) return saved
+  try {
+    const [lat, lon] = PLACES[place]
+    const request = new Request(
+      "https://ensemble-api.open-meteo.com/v1/ensemble?latitude=" + lat + "&longitude=" + lon +
+      "&models=" + model.id + "&hourly=precipitation&temporal_resolution=native" +
+      "&forecast_days=16&timezone=GMT&timeformat=unixtime")
+    request.timeoutInterval = 12
+    const data = await request.loadJSON()
+    check(data)
+    const fresh = { at: now, hourly: data.hourly }
+    files.writeString(path, JSON.stringify(fresh))
+    return fresh
+  } catch (e) {
+    console.log(model.label + ": " + e)
+    return saved && now - saved.at < TOO_OLD ? saved : null
+  }
+}
+
+// The Weather Service's hourly forecast: rain by the start of each hour, up to where the hourly detail
+// ends. Null if it is missing, broken or old, and the day view then shows 6-hour blocks.
+async function loadHours(place, now, reuse) {
+  const files = FileManager.local()
+  const path = files.joinPath(files.documentsDirectory(), `peninsula-rain-${place}-hours.json`)
+  let saved = null
+  try {
+    if (files.fileExists(path)) saved = JSON.parse(files.readString(path))
+  } catch (e) {
+    saved = null
+  }
+  if (!saved || now - saved.at >= reuse) {
+    try {
+      const [lat, lon] = PLACES[place]
+      const get = path => {
+        const request = new Request("https://api.open-meteo.com/" + path)
+        request.timeoutInterval = 8
+        return request.loadJSON()
+      }
+      // The run time comes first, so newer values can only be paired with an older run time.
+      const run = (await get("data/" + HOURLY_MODEL + "/static/meta.json")).last_run_initialisation_time * 1000
+      if (!(run > 0)) throw new Error("no run time")
+      const data = await get("v1/forecast?latitude=" + lat + "&longitude=" + lon + "&models=" + HOURLY_MODEL +
+        "&hourly=precipitation,precipitation_probability&forecast_days=3&timezone=GMT&timeformat=unixtime")
+      check(data)
+      if (data.hourly.precipitation_probability.some(v => v > 100)) throw new Error("impossible chance")
+      saved = { at: now, run, hourly: data.hourly }
+      files.writeString(path, JSON.stringify(saved))
+    } catch (e) {
+      console.log("Hourly: " + e)
+    }
+  }
+  if (!saved || now - saved.run > HOURLY_TOO_OLD) return null
+  const rain = {}
+  saved.hourly.time.forEach((t, i) => {
+    const mm = saved.hourly.precipitation[i]
+    const chance = saved.hourly.precipitation_probability[i]
+    if (t * 1000 > saved.run + HOURLY_REACH || typeof mm !== "number" || typeof chance !== "number") return
+    rain[t * 1000 - HOUR] = { inches: Math.max(0, mm) / 25.4, chance: chance / 100 }
+  })
+  return { run: saved.run, rain }
+}
+
+async function loadForecast(place, now, reuse = REUSE) {
+  const loaded = await Promise.all(MODELS.map(m => loadModel(m, place, now, reuse)))
+  const days = dayWindows(now, 10).map(d => {
+    const rain = loaded.map((f, i) => (f ? dayRain(f.hourly, MODELS[i], place, d) : null))
+    return { ...d, rain, blend: blend(rain) }
+  })
+  const times = loaded.filter(Boolean).map(f => f.at)
+  const missing = MODELS.filter((m, i) => !days.some(d => d.rain[i])).map(m => m.label)
+  return { place, days, loaded, missing, ready: days.some(d => d.blend), at: times.length ? Math.min(...times) : null }
+}
+
+// ---------- New versions ----------
+
+// The version number of a downloaded copy of this file. Throws unless the copy is whole and can run.
+function versionOf(code) {
+  const version = /^const VERSION = (\d+)$/m.exec(code)
+  if (!/^\/\/ Peninsula Rain:/m.test(code) || !version) throw new Error("not this widget's code")
+  if (!code.trimEnd().endsWith("\n" + LAST_LINE)) throw new Error("the download was cut off")
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
+  new AsyncFunction(code) // only reads it through, and throws if the code is broken
+  return Number(version[1])
+}
+
+async function download() {
+  const request = new Request(UPDATE_URL)
+  request.timeoutInterval = 8
+  const code = await request.loadString()
+  if (request.response.statusCode !== 200) throw new Error("the update address answered " + request.response.statusCode)
+  return { code, version: versionOf(code) }
+}
+
+// Whether a newer version is out. Looks at most every 6 hours, and never gets in the forecast's way.
+async function updateWaiting(now) {
+  if (!UPDATE_URL) return false
+  const files = FileManager.local()
+  const path = files.joinPath(files.documentsDirectory(), "peninsula-rain-newest.json")
+  try {
+    const saved = files.fileExists(path) ? JSON.parse(files.readString(path)) : null
+    if (saved && now - saved.at < 6 * HOUR) return saved.version > VERSION
+    const { version } = await download()
+    files.writeString(path, JSON.stringify({ at: now, version }))
+    return version > VERSION
+  } catch (e) {
+    console.log("Update check: " + e)
+    return false
+  }
+}
+
+function previousPath() {
+  const files = FileManager.local()
+  return files.joinPath(files.documentsDirectory(), "peninsula-rain-previous.txt")
+}
+
+// Puts new code in this script's own file, after keeping a copy of the old. The place and Advanced
+// settings belong to each Home Screen widget, not to this file, so they stay as they are.
+function install(code) {
+  versionOf(code)
+  const local = FileManager.local()
+  const files = local.isFileStoredIniCloud(module.filename) ? FileManager.iCloud() : local
+  const old = files.readString(module.filename)
+  if (!/^\/\/ Peninsula Rain:/m.test(old)) throw new Error("this script's file was not found")
+  // Scriptable keeps the script's icon in the first lines of the file.
+  const head = /^\/\/ Variables used by Scriptable\.\n(?:\/\/ .*\n){1,2}/
+  const next = ((head.exec(old) || [""])[0]) + code.replace(head, "")
+  local.writeString(previousPath(), old)
+  try {
+    files.writeString(module.filename, next)
+    if (files.readString(module.filename) !== next) throw new Error("the new version was not saved whole")
+  } catch (e) {
+    files.writeString(module.filename, old)
+    throw e
+  }
+}
+
+// If the widget itself breaks, a newer or the previous version is still one tap away.
+async function rescue(error) {
+  console.log(error)
+  if (config.runsInWidget) {
+    Script.setWidget(message("Something went wrong. Tap to fix it."))
+    return
+  }
+  const local = FileManager.local()
+  const choices = []
+  if (UPDATE_URL) choices.push(["Get the newest version", async () => install((await download()).code)])
+  if (local.fileExists(previousPath())) choices.push(["Go back to the last version", async () => install(local.readString(previousPath()))])
+  const say = async (title, words, actions) => {
+    const a = new Alert()
+    a.title = title
+    a.message = words
+    actions.forEach(x => a.addAction(x[0]))
+    a.addCancelAction("Close")
+    return actions[await a.presentAlert()]
+  }
+  const choice = await say("Peninsula Rain has a problem", String(error), choices)
+  if (!choice) return
+  try {
+    await choice[1]()
+    await say("Done", "Close this and open the widget again.", [])
+  } catch (e) {
+    await say("That didn't work", "Nothing was changed: " + e, [])
+  }
+}
+
+// ---------- Words ----------
+
+const percent = r => (r ? Math.round(r.chance * 100) + "%" : "–")
+const amount = r => (!r ? "–" : r.inches < 0.005 ? "0" : r.inches.toFixed(2))
+
+// The wettest day in view. The advanced view gives the spread between the models' averages.
+function headline(f, days, advanced) {
+  const known = days.filter(d => d.blend)
+  if (!known.length) return "No forecast"
+  const top = known.reduce((a, b) => (b.blend.inches > a.blend.inches ? b : a))
+  if (top.blend.inches < 0.05) return "Little or no rain through " + known[known.length - 1].name
+  const all = advanced ? top.rain.filter(Boolean).map(r => r.inches) : [top.blend.inches]
+  const low = Math.min(...all).toFixed(1)
+  const high = Math.max(...all).toFixed(1)
+  const name = top.label === "Today" ? "Rest of today" : top.name
+  return name + " is wettest: " + (low === high ? "about " + high : low + " to " + high) + " in"
+}
+
+function clock(ms) {
+  return new Date(ms).toLocaleString("en-US", { timeZone: ZONE, weekday: "short", hour: "numeric", minute: "2-digit" })
+}
+
+// ---------- Drawing ----------
+
+function put(where, words, font, color = WHITE) {
+  const t = where.addText(words)
+  t.font = font
+  t.textColor = color
+  t.lineLimit = 1
+  t.minimumScaleFactor = 0.7
+  return t
+}
+
+// What a tap opens. The place goes along, because the app can't see the widget's Parameter.
+function dayLink(f, day, advanced) {
+  const run = URLScheme.forRunningScript()
+  return run + (run.includes("?") ? "&" : "?") + "place=" + encodeURIComponent(f.place) + "&day=" + day.key + (advanced ? "&view=advanced" : "")
+}
+
+// Text in a box of fixed width, so columns line up. iOS keeps at least 8 points for each flexible
+// spacer, so a left or right box must be 8 wider than its text. A centered box needs no spacer.
+function cell(row, words, width, font, color, align = "center") {
+  const box = row.addStack()
+  box.size = new Size(width, 0)
+  if (align === "right") box.addSpacer()
+  put(box, words, font, color)
+  if (align === "left") box.addSpacer()
+}
+
+// Width inside a medium or large widget, a little under the real one. Widgets can't ask for it.
+function innerWidth() {
+  const screen = Math.min(Device.screenSize().width, 440)
+  return Math.floor(screen * (screen < 414 ? 0.855 : 0.84)) - 28
+}
+
+function base() {
+  const w = new ListWidget()
+  const g = new LinearGradient()
+  g.colors = [new Color("#1B3354"), new Color("#0F1C30")]
+  g.locations = [0, 1]
+  w.backgroundGradient = g
+  w.setPadding(14, 14, 12, 14)
+  return w
+}
+
+function small(f) {
+  const w = base()
+  const [today, tomorrow] = f.days
+  const height = Device.screenSize().height
+  const r = today.blend
+  const t = tomorrow.blend
+  put(w, f.place, Font.semiboldSystemFont(13))
+  put(w, (today.label === "Today" ? "Rest of today " : today.name + " ") + today.date, Font.systemFont(11), SOFT)
+  put(w, percent(r), Font.boldSystemFont(height >= 926 ? 30 : 26))
+  put(w, r ? "rain, " + amount(r) + " in" : "no data", Font.mediumSystemFont(13), BLUE)
+  w.addSpacer()
+  // The smallest widgets have no room for tomorrow's date.
+  if (height >= 844) put(w, tomorrow.name + " " + tomorrow.date, Font.systemFont(11), SOFT)
+  put(w, (height >= 844 ? "" : tomorrow.name + " ") + percent(t) + ", " + amount(t) + " in", Font.semiboldSystemFont(13))
+  put(w, "Data: Open-Meteo.com", Font.systemFont(9), SOFT)
+  return w
+}
+
+function title(w, f, right, size = 11) {
+  const row = w.addStack()
+  put(row, f.place, Font.semiboldSystemFont(13))
+  row.addSpacer()
+  put(row, right, Font.systemFont(size), SOFT)
+}
+
+function medium(f, advanced) {
+  const w = base()
+  const days = f.days.slice(0, 7)
+  title(w, f, "Open-Meteo.com, © 2024-6 Google LLC", 9)
+  w.addSpacer(2)
+  const second = w.addStack()
+  second.centerAlignContent()
+  put(second, headline(f, days), Font.semiboldSystemFont(14), BLUE)
+  second.addSpacer()
+  put(second, "3-model blend, inches", Font.systemFont(11), SOFT)
+  w.addSpacer()
+  // A full bar is the wettest day, or half an inch if every day is lighter than that.
+  const top = Math.max(0.5, ...days.map(d => (d.blend ? d.blend.inches : 0)))
+  // Medium widgets are taller on larger iPhones.
+  const screen = Device.screenSize().height
+  const tall = screen >= 926 ? 40 : screen >= 844 ? 28 : 18
+  const wide = Math.floor(innerWidth() / days.length)
+  const row = w.addStack()
+  days.forEach(d => {
+    const r = d.blend
+    const col = row.addStack()
+    col.layoutVertically()
+    col.url = dayLink(f, d, advanced)
+    cell(col, percent(r), wide, Font.semiboldSystemFont(12), WHITE)
+    col.addSpacer(3)
+    const line = col.addStack()
+    line.size = new Size(wide, tall)
+    const tube = line.addStack()
+    tube.layoutVertically()
+    tube.size = new Size(16, tall)
+    tube.backgroundColor = TRACK
+    tube.cornerRadius = 4
+    const filled = r && r.inches >= 0.005 ? Math.max(2, (tall * r.inches) / top) : 0
+    if (filled < tall) tube.addSpacer(tall - filled)
+    if (filled) {
+      const bar = tube.addStack()
+      bar.size = new Size(16, filled)
+      bar.backgroundColor = BLUE
+    }
+    col.addSpacer(3)
+    cell(col, amount(r), wide, Font.systemFont(11), SOFT)
+    cell(col, d.label, wide, Font.systemFont(11), WHITE)
+    cell(col, d.date, wide, Font.systemFont(9), SOFT)
+  })
+  return w
+}
+
+function largeTop(f, days, advanced) {
+  const w = base()
+  title(w, f, "Chance and inches, days end " + hourName(days[0].end))
+  w.addSpacer(2)
+  put(w, headline(f, days, advanced), Font.semiboldSystemFont(15), BLUE)
+  w.addSpacer()
+  return w
+}
+
+function largeEnd(w, f, words) {
+  w.addSpacer()
+  put(w, "Loaded " + clock(f.at) + ". Data: Open-Meteo.com", Font.systemFont(10), SOFT)
+  const gap = f.missing.length ? "Without " + f.missing.join(" and ") + ", which didn't load." : words
+  put(w, "Google © 2024-6 Google LLC, experimental. " + gap, Font.systemFont(9), SOFT)
+  return w
+}
+
+// The main view: one blended forecast, with a bar for the amount.
+function large(f) {
+  const days = f.days.slice(0, 8)
+  const w = largeTop(f, days, false)
+  const inner = innerWidth()
+  const less = inner < 325 ? 1 : 0
+  const [dayWide, dateWide, chanceWide, amountWide] = [54 - 4 * less, 58 - 2 * less, 54 - 3 * less, 42 - 2 * less]
+  const barWide = inner - dayWide - dateWide - chanceWide - amountWide - 10
+  // A full bar is the wettest day, or half an inch if every day is lighter than that.
+  const top = Math.max(0.5, ...days.map(d => (d.blend ? d.blend.inches : 0)))
+  days.forEach((d, i) => {
+    if (i) w.addSpacer()
+    const r = d.blend
+    const row = w.addStack()
+    row.centerAlignContent()
+    row.url = dayLink(f, d, false)
+    cell(row, d.label, dayWide, Font.semiboldSystemFont(14 - less), WHITE, "left")
+    cell(row, d.date, dateWide, Font.systemFont(11 - less), SOFT, "left")
+    cell(row, percent(r), chanceWide, Font.semiboldSystemFont(15 - less), WHITE, "right")
+    row.addSpacer(10)
+    const tube = row.addStack()
+    tube.size = new Size(barWide, 12)
+    tube.backgroundColor = TRACK
+    tube.cornerRadius = 4
+    const filled = r && r.inches >= 0.005 ? Math.max(2, (barWide * r.inches) / top) : 0
+    if (filled) {
+      const bar = tube.addStack()
+      bar.size = new Size(filled, 12)
+      bar.backgroundColor = BLUE
+    }
+    if (filled < barWide) tube.addSpacer(barWide - filled)
+    cell(row, amount(r), amountWide, Font.systemFont(13 - less), WHITE, "right")
+  })
+  return largeEnd(w, f, "Tap a day for detail.")
+}
+
+// The advanced view: the three models side by side.
+function largeAdvanced(f) {
+  const days = f.days.slice(0, 8)
+  const w = largeTop(f, days, true)
+  // One size for every row, small enough that 100% fits. Narrower iPhones get smaller text.
+  const inner = innerWidth()
+  const less = inner < 325 ? 1 : 0
+  const dayWide = 48 - 4 * less
+  const dateWide = 47 - 5 * less
+  const amountWide = 32 - 2 * less
+  const chanceWide = Math.floor((inner - dayWide - dateWide) / MODELS.length) - amountWide
+  const head = w.addStack()
+  cell(head, " ", dayWide + dateWide, Font.systemFont(11), SOFT)
+  for (const m of MODELS) {
+    cell(head, m.label, chanceWide + amountWide, Font.semiboldSystemFont(11 - less), SOFT, "right")
+  }
+  days.forEach(d => {
+    w.addSpacer()
+    const row = w.addStack()
+    row.centerAlignContent()
+    row.url = dayLink(f, d, true)
+    cell(row, d.label, dayWide, Font.semiboldSystemFont(13 - less), WHITE, "left")
+    cell(row, d.date, dateWide, Font.systemFont(10 - less), SOFT)
+    for (const r of d.rain) {
+      cell(row, percent(r), chanceWide, Font.semiboldSystemFont(12 - 2 * less), WHITE, "right")
+      cell(row, amount(r), amountWide, Font.systemFont(11 - less), SOFT, "right")
+    }
+  })
+  return largeEnd(w, f, "Tap a day for detail.")
+}
+
+function lockScreen(f, family) {
+  const w = new ListWidget()
+  const r = f.days[0].blend
+  const t = f.days[1].blend
+  if (family === "accessoryInline") {
+    w.addText("Rain " + percent(r) + ", " + amount(r) + " in")
+  } else if (family === "accessoryCircular") {
+    w.addAccessoryWidgetBackground = true
+    const line = (words, font) => {
+      const row = w.addStack()
+      row.addSpacer()
+      put(row, words, font)
+      row.addSpacer()
+    }
+    line("Rain", Font.systemFont(11))
+    line(percent(r), Font.boldSystemFont(17))
+  } else {
+    put(w, f.place + " rain", Font.semiboldSystemFont(14))
+    put(w, f.days[0].label + " " + percent(r) + ", " + amount(r) + " in", Font.systemFont(13))
+    put(w, f.days[1].name + " " + percent(t) + ", " + amount(t) + " in", Font.systemFont(13))
+  }
+  return w
+}
+
+function message(words) {
+  const w = base()
+  put(w, "Peninsula Rain", Font.semiboldSystemFont(13))
+  w.addSpacer(6)
+  const t = put(w, words, Font.systemFont(12), SOFT)
+  t.lineLimit = 5
+  return w
+}
+
+// ---------- Day view ----------
+
+// Where the Euro feed stops having real 3-hour detail. Past about 6 days its 3-hour values are
+// 6-hour totals cut into equal halves, so from there on it is shown in 6-hour blocks.
+function detailEnds(hourly) {
+  const members = Object.keys(hourly).filter(k => k !== "time")
+  let end = 0
+  hourly.time.forEach((t, i) => {
+    if (i && (t * 1000) % BLOCK === 0 && members.some(k => Math.abs(hourly[k][i] - hourly[k][i - 1]) > 0.05)) end = t * 1000
+  })
+  return end
+}
+
+function hourName(ms) {
+  return new Date(ms).toLocaleString("en-US", { timeZone: ZONE, hour: "numeric" })
+}
+
+// One day as each model's own blocks, which fill it exactly, and as the main view's list: hours from the
+// Weather Service as far as they fill whole 6-hour blocks, then the blend's blocks.
+function dayDetail(f, day, now, hours) {
+  const first = Math.floor(day.start / BLOCK) * BLOCK
+  const last = day.end
+  const slot = 3 * HOUR
+  const weekday = ms => new Date(ms).toLocaleString("en-US", { timeZone: ZONE, weekday: "short" })
+  const times = []
+  for (let t = first; t <= last; t += slot) {
+    times.push(hourName(t) + (weekday(t) !== day.name ? " " + weekday(t) : ""))
+  }
+  // Blocks have no correction of their own, but a part of a day can't be likelier than the day.
+  const part = (i, t, size) => {
+    if (!f.loaded[i] || t + size <= now) return null
+    const r = scaled(rainIn(f.loaded[i].hourly, MODELS[i].stepHours, t, t + size), MODELS[i], f.place)
+    return r && { ...r, chance: day.rain[i] ? Math.min(r.chance, day.rain[i].chance) : r.chance }
+  }
+  const block = (t, size, r) => ({
+    row: (t - first) / slot, rows: size / slot, chance: percent(r), amount: r ? amount(r) + " in" : "",
+    inches: r ? r.inches : 0, shade: r ? Math.min(1, r.inches / (size / HOUR) / 0.15) : 0, from: t, to: t + size,
+  })
+  const column = (label, r, blocks) => ({ label, chance: percent(r), amount: amount(r) + " in", blocks })
+  const models = MODELS.map((m, i) => {
+    const blocks = []
+    const detail = m.stepHours === 3 && f.loaded[i] ? detailEnds(f.loaded[i].hourly) : 0
+    for (let t = first; t < last;) {
+      const whole = Math.floor(t / BLOCK) * BLOCK + BLOCK
+      const size = whole <= detail ? slot : BLOCK
+      blocks.push(block(t, size, part(i, t, size)))
+      t += size
+    }
+    return column(m.label, day.rain[i], blocks)
+  })
+  const mixed = []
+  const byHour = []
+  const byBlock = []
+  const named = ms => hourName(ms) + (weekday(ms) !== day.name ? " " + weekday(ms) : "")
+  for (let t = first; t < last; t += BLOCK) {
+    const b = block(t, BLOCK, blend(MODELS.map((m, i) => (day.blend && !day.rain[i] ? null : part(i, t, BLOCK)))))
+    mixed.push(b)
+    const left = []
+    for (let h = Math.max(t, Math.floor(now / HOUR) * HOUR); h < t + BLOCK; h += HOUR) left.push(h)
+    if (hours && !byBlock.length && left.every(h => hours.rain[h])) {
+      for (const h of left) byHour.push({ ...block(h, HOUR, hours.rain[h]), time: named(h), raw: hours.rain[h] })
+    } else byBlock.push({ ...b, time: named(t) + " to\n" + named(t + BLOCK), tall: true })
+  }
+  const parts = []
+  if (byHour.length) {
+    const total = byHour.reduce((a, b) => a + b.inches, 0)
+    const top = byHour.reduce((a, b) => (b.raw.chance > a.raw.chance || (b.raw.chance === a.raw.chance && b.inches > a.inches) ? b : a))
+    parts.push({
+      title: "Weather Service, hour by hour",
+      about: amount({ inches: total }) + " in over these hours. " +
+        (top.raw.chance < 0.1 ? "Little chance of rain in any of them." : "Likeliest around " + top.time + ", " + top.chance + "."),
+      rows: byHour.map(({ raw, ...b }) => b),
+    })
+  }
+  if (byBlock.length) parts.push({ title: "3-model blend, 6-hour blocks", about: "", rows: byBlock })
+  let summary = "No forecast for this day"
+  if (day.blend) {
+    const top = mixed.reduce((a, b) => (b.inches > a.inches ? b : a))
+    summary = top.inches < 0.01 ? "Blend: little or no rain" :
+      "Blend: most rain " + (weekday(top.from) !== day.name ? weekday(top.from) + " " : "") + hourName(top.from) + " to " + hourName(top.to) + ", about " + top.inches.toFixed(2) + " in"
+  }
+  const known = day.rain.filter(Boolean)
+  const low = amount(known.reduce((a, b) => (b.inches < a.inches ? b : a), known[0] || null))
+  const high = amount(known.reduce((a, b) => (b.inches > a.inches ? b : a), known[0] || null))
+  const spread = known.length < 2 ? "" : low === high ? "The models agree on " + high + " in." : "The models range from " + low + " to " + high + " in."
+  return {
+    key: day.key, name: day.name, date: day.date, summary, spread, times, models, parts,
+    chance: percent(day.blend), amount: amount(day.blend) + " in",
+    whole: (day.end - day.start < 24 * HOUR && day.label === "Today" ? "Rest of today" : "Whole day") + ", 3-model blend",
+  }
+}
+
+const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding:18px 14px 40px;background:#0f1c30;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
+h1{font-size:28px;line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum{color:#62b0f5;font-size:17px;font-weight:600}
+#days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 18px;padding:0 14px}
+button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
+button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
+button[aria-pressed=true]{background:#62b0f5;color:#0f1c30}button[aria-pressed=true] small{color:#0f1c30}
+#tools{display:flex;gap:8px;margin:0 0 6px}#tools button{flex:1;min-height:44px}#tools button:disabled{opacity:.5}#tools .new{background:#62b0f5;color:#0f1c30}
+#status{min-height:18px;margin:0 0 14px;font-size:13px;color:#b4c4da}
+#view{display:flex;gap:4px;margin:0 0 16px;padding:4px;border-radius:12px;background:#22385a}#view button{flex:1;min-height:44px}
+[hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
+h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
+.row{display:flex;align-items:center}.row .when{flex:0 0 90px;padding-right:8px;white-space:pre-line;font-size:13px;color:#b4c4da}
+.row .block{flex:1;min-height:34px;flex-direction:row;gap:14px}.row.tall .block{min-height:64px}
+.row .block b{flex:0 0 52px;text-align:right;font-size:17px}.row .block span{flex:0 0 60px;font-size:15px;font-variant-numeric:tabular-nums}
+.head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b4c4da}
+.time{font-size:13px;color:#b4c4da;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
+.block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
+.block b{font-size:16px}.block span{font-size:13px}
+.note{margin:22px 0 0;font-size:13px;color:#b4c4da;overflow-wrap:anywhere}a{color:#8cc4f5}
+</style></head><body><h1 id="title"></h1><p id="sum"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
+<p class="note" id="about"></p>
+<p class="note">Each box shows the chance of 0.01 in or more and the average rain. Brighter blue means heavier rain per hour. An hour's chance is usually lower than the whole day's.</p>
+<p class="note" id="hours"></p>
+<p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes, and what is left of today, are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
+<p class="note" id="credits"></p><script>{
+let D=__DATA__
+const $=i=>document.getElementById(i)
+const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
+const paint=(e,b)=>{e.style.background="rgba(56,132,206,"+(0.13+0.87*b.shade).toFixed(2)+")";add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount)}
+let day=D.day,view=D.view
+const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
+$("title").textContent=D.place+", "+d.name+" "+d.date
+$("sum").textContent=d.summary
+$("about").textContent=(wide?"Each column is one model, in its own forecast blocks. The line at the top is the blend.":D.recipe+" "+d.spread)+D.missing
+for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
+for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
+const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
+if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
+for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about)
+for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");const b=add(e,"div","","block");paint(b,r)}}
+return}
+g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
+add(g,"div")
+for(const m of cols){const h=add(g,"div",m.label,"head");add(h,"span",m.chance);add(h,"span",m.amount)}
+d.times.forEach((t,i)=>{const[a,b,c]=t.split(" "),e=add(g,"div",a+" "+b,"time");if(c)add(e,"i",c);e.style.gridArea=(i+2)+"/1"})
+cols.forEach((m,c)=>m.blocks.forEach(b=>{const e=add(g,"div","","block");e.style.gridArea=(b.row+2)+"/"+(c+2)+"/span "+b.rows
+paint(e,b)}))}
+const build=()=>{$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
+for(const e of document.querySelectorAll(".end"))e.textContent=D.end
+$("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get the new version":"Update widget";$("update").className=D.waiting?"new":""
+for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
+for(const part of D.credits.split(/(https:\\/\\/\\S+\\.pdf|Open-Meteo\\.com|CC BY 4\\.0|weather\\.gov|\\n\\n)/)){
+if(part==="\\n\\n"){add($("credits"),"br");add($("credits"),"br");continue}
+const u=part.startsWith("https")?part:{"Open-Meteo.com":"https://open-meteo.com/","CC BY 4.0":"https://creativecommons.org/licenses/by/4.0/","weather.gov":"https://www.weather.gov/mtr/"}[part]
+if(u)add($("credits"),"a",part).href=u;else $("credits").append(part)}
+show()}
+build();document.querySelector("#days [aria-pressed=true]").scrollIntoView({inline:"center",block:"nearest"})
+for(const b of $("view").children)b.addEventListener("click",()=>{view=b.dataset.v;show()})
+// Refresh and Update are asked of the script through an address it catches. It answers with receive().
+let wait=0
+const free=on=>{clearTimeout(wait);$("refresh").disabled=$("update").disabled=!on}
+const ask=(what,words)=>{free(false);$("status").textContent=words;wait=setTimeout(()=>{free(true);$("status").textContent="That took too long. Check your connection and try again."},45000);location.href="peninsula-rain://"+what}
+$("refresh").addEventListener("click",()=>ask("refresh","Getting the latest forecast…"))
+$("update").addEventListener("click",()=>ask("update","Looking for a new version…"))
+window.receive=(data,words,done)=>{free(true);if(data){D=data;build()}if(done)$("update").hidden=true;$("status").textContent=words}
+}</script></body></html>`
+
+// Everything the page shows.
+async function pageData(f, wanted, now, advanced, reuse) {
+  const [hours, waiting] = await Promise.all([loadHours(f.place, now, reuse), updateWaiting(now)])
+  return {
+    place: f.place, day: wanted, view: advanced ? "advanced" : "blend",
+    loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL, waiting, end: hourName(f.days[0].end),
+    hours: hours ? "Hours are the National Weather Service's National Blend of Models, run at " + clock(hours.run) +
+      ". It is an automated forecast, so weather.gov can differ. Use it to judge when rain is likely, not to trust an exact hour. " +
+      "It is separate from the 3-model blend, so the two can disagree. It covers a bit more than a day; after that come the blend's 6-hour blocks." :
+      "The Weather Service's hourly forecast didn't load or is out of date, so every day shows the blend's 6-hour blocks.",
+    recipe: "One forecast blended from three models: " + MODELS.map(m => Math.round(m.weight * 100) + "% " + m.label).join(", ") + ".",
+    missing: f.missing.length ? " " + f.missing.join(" and ") + " didn't load, so the rest share its weight." : "",
+    credits: CREDITS + (UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
+    days: f.days.map(d => dayDetail(f, d, now, hours)),
+  }
+}
+
+const inPage = value => JSON.stringify(value).replace(/</g, "\\u003c")
+
+// The answer to a tap on Refresh: new page data, or none if nothing could be loaded, and a line about it.
+async function refreshed(place) {
+  const now = Date.now()
+  const f = await loadForecast(place, now, JUST_NOW)
+  if (!f.ready) return [null, "Couldn't load a forecast. Check your connection and try again."]
+  const fresh = f.loaded.filter(m => m && now - m.at < JUST_NOW).length
+  const data = await pageData(f, null, now, false, JUST_NOW)
+  if (!fresh) return [data, "Couldn't reach the forecast service. This is the forecast loaded " + clock(f.at) + "."]
+  if (fresh < MODELS.length) return [data, "Some of the forecast is new, but not every model loaded. Try again in a few minutes."]
+  return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
+}
+
+// The answer to a tap on Update.
+async function updated() {
+  const { code, version } = await download()
+  if (version <= VERSION) return [null, "You already have the newest version."]
+  install(code)
+  return [null, "The new version is installed. Close this page and tap the widget again to use it.", true]
+}
+
+async function showDays(f, wanted, now, advanced) {
+  const data = await pageData(f, wanted, now, advanced, REUSE)
+  const view = new WebView()
+  let work = null
+  const answer = async (job, failed) => {
+    let reply
+    try {
+      reply = await job()
+    } catch (e) {
+      console.log(e)
+      reply = [null, failed]
+    }
+    await view.evaluateJavaScript("receive(" + reply.map(inPage).join(",") + ")", false)
+  }
+  const jobs = {
+    refresh: () => answer(() => refreshed(f.place), "Couldn't refresh. Check your connection and try again."),
+    update: () => answer(updated, "Couldn't update, so nothing was changed. Try again later."),
+  }
+  // Taps on the two buttons arrive here. Links open in Safari, so the forecast stays where it is.
+  view.shouldAllowRequest = request => {
+    const job = /^peninsula-rain:\/\/(refresh|update)/.exec(request.url)
+    if (job) {
+      if (!work) work = jobs[job[1]]().catch(e => console.log(e)).then(() => { work = null })
+      return false
+    }
+    if (!request.url.startsWith("https://")) return true
+    Safari.open(request.url)
+    return false
+  }
+  await view.loadHTML(PAGE.replace("__DATA__", () => inPage(data)))
+  await view.present(true)
+  if (work) await work // an update under way when the page is closed still finishes
+}
+
+// ---------- Run ----------
+
+async function main() {
+  const now = Date.now()
+  const family = config.widgetFamily || "large"
+  const query = args.queryParameters || {}
+  // "San Jose", "Advanced" and "San Jose, Advanced" all work, in any order and case.
+  const typed = String(args.widgetParameter || query.place || "").toLowerCase()
+  const advanced = /\badvanced\b/.test(typed) || query.view === "advanced"
+  const name = typed.replace(/\badvanced\b/, "").replace(/^[\s,]+|[\s,]+$/g, "") || DEFAULT_PLACE.toLowerCase()
+  const place = Object.keys(PLACES).find(p => p.toLowerCase() === name)
+  let widget
+  let forecast = null
+  let retry = 2 * HOUR
+  if (!place) {
+    widget = message("Unknown place. Use one of: " + Object.keys(PLACES).join(", ") + ". You can add Advanced.")
+  } else {
+    const f = await loadForecast(place, now)
+    forecast = f
+    if (!f.ready) {
+      widget = message("No forecast could be loaded. It will try again by itself.")
+      retry = HOUR / 2
+    } else if (family.startsWith("accessory")) widget = lockScreen(f, family)
+    else if (family === "small") widget = small(f)
+    else if (family === "medium") widget = medium(f, advanced)
+    else widget = advanced ? largeAdvanced(f) : large(f)
+  }
+  widget.refreshAfterDate = new Date(Math.min(now + retry, dayWindows(now, 1)[0].end + 60000)) // the earliest time; iOS decides the real one
+  const ready = forecast && forecast.ready
+  widget.url = ready ? dayLink(forecast, forecast.days[0], advanced) : URLScheme.forRunningScript()
+  if (config.runsInWidget) Script.setWidget(widget)
+  else if (ready) await showDays(forecast, query.day, now, advanced)
+  else await widget.presentLarge()
+  Script.complete()
+}
+
+try {
+  await main()
+} catch (e) {
+  await rescue(e)
+  Script.complete()
+}
+// End of Peninsula Rain
