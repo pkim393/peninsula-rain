@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 8
+const VERSION = 9
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -89,6 +89,27 @@ const WHITE = new Color("#FFFFFF")
 const SOFT = new Color("#B4C4DA")
 const BLUE = new Color("#62B0F5")
 const TRACK = new Color("#FFFFFF", 0.14)
+
+// The more rain, the bluer. The square root spreads light amounts apart, where most of them are.
+const HEAVY_HOUR = 0.25 // inches in an hour that get the full blue
+const HEAVY_DAY = 1.5 // the same for a whole day
+const wetness = (inches, heavy) => Math.sqrt(Math.min(1, inches / heavy))
+const PLAIN = "#1C2534" // no rain to measure
+
+function shade(stops, t) {
+  const at = t * (stops.length - 1)
+  const i = Math.min(Math.floor(at), stops.length - 2)
+  const part = (hex, k) => parseInt(hex.slice(1 + 2 * k, 3 + 2 * k), 16)
+  return "#" + [0, 1, 2].map(k => {
+    const c = part(stops[i], k) + (part(stops[i + 1], k) - part(stops[i], k)) * (at - i)
+    return Math.round(c).toString(16).padStart(2, "0")
+  }).join("")
+}
+
+// Boxes and day buttons, dark enough for white text on every shade.
+const boxColor = (r, heavy) => (!r || r.inches < 0.005 ? PLAIN : shade(["#24405F", "#22569B", "#1668DC"], wetness(r.inches, heavy)))
+// The widget's bars, bright enough to stand out from their track.
+const barColor = r => new Color(shade(["#C3D6EA", "#7DB4F0", "#2A84FF"], wetness(r.inches, HEAVY_DAY)))
 
 // ---------- Time ----------
 
@@ -471,7 +492,7 @@ function small(f) {
   // The smallest widgets have no room for tomorrow's date.
   if (height >= 844) put(w, tomorrow.name + " " + tomorrow.date, Font.systemFont(11), SOFT)
   put(w, (height >= 844 ? "" : tomorrow.name + " ") + percent(t) + ", " + amount(t) + " in", Font.semiboldSystemFont(13))
-  put(w, (today.rest ? "Today NWS" : "Blend") + ", Open-Meteo.com", Font.systemFont(9), SOFT)
+  put(w, (today.rest ? "NWS" : "Blend") + ", Open-Meteo.com", Font.systemFont(9), SOFT)
   return w
 }
 
@@ -518,7 +539,7 @@ function medium(f) {
     if (filled) {
       const bar = tube.addStack()
       bar.size = new Size(16, filled)
-      bar.backgroundColor = BLUE
+      bar.backgroundColor = barColor(r)
     }
     col.addSpacer(3)
     cell(col, amount(r), wide, Font.systemFont(11), SOFT)
@@ -574,7 +595,7 @@ function large(f) {
     if (filled) {
       const bar = tube.addStack()
       bar.size = new Size(filled, 12)
-      bar.backgroundColor = BLUE
+      bar.backgroundColor = barColor(r)
     }
     if (filled < barWide) tube.addSpacer(barWide - filled)
     cell(row, amount(r), amountWide, Font.systemFont(13 - less), WHITE, "right")
@@ -686,7 +707,7 @@ function dayDetail(f, day, now) {
   }
   const block = (t, size, r) => ({
     row: (t - first) / slot, rows: size / slot, chance: percent(r), amount: r ? amount(r) + " in" : "",
-    inches: r ? r.inches : 0, shade: r ? Math.min(1, r.inches / (size / HOUR) / 0.15) : 0, from: t, to: t + size,
+    inches: r ? r.inches : 0, color: boxColor(r, (HEAVY_HOUR * size) / HOUR), from: t, to: t + size,
   })
   const column = (label, r, blocks) => ({ label, chance: percent(r), amount: amount(r) + " in", blocks })
   const models = MODELS.map((m, i) => {
@@ -703,7 +724,12 @@ function dayDetail(f, day, now) {
   const mixed = []
   const byHour = []
   const byBlock = []
-  const named = ms => hourName(ms) + (weekday(ms) !== day.name ? " " + weekday(ms) : "")
+  // "3–4 PM", "11 AM–12 PM", or "Sat 10–11 PM" for the evening before.
+  const span = (a, b) => {
+    const [from, to] = [hourName(a), hourName(b)]
+    const same = from.slice(-2) === to.slice(-2) && b - a < 12 * HOUR
+    return (weekday(a) !== day.name ? weekday(a) + " " : "") + (same ? from.slice(0, -3) : from) + "–" + to
+  }
   for (let t = first; t < last; t += BLOCK) {
     const b = block(t, BLOCK, blend(MODELS.map((m, i) => (day.blend && !day.rain[i] ? null : part(i, t, BLOCK)))))
     mixed.push(b)
@@ -711,15 +737,15 @@ function dayDetail(f, day, now) {
     for (let h = Math.max(t, Math.floor(now / HOUR) * HOUR); h < t + BLOCK; h += HOUR) left.push(h)
     const rain = f.hours && f.hours.rain
     if (rain && !byBlock.length && left.every(h => rain[h])) {
-      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: named(h), raw: rain[h] })
-    } else byBlock.push({ ...b, time: named(t) + " to\n" + named(t + BLOCK), tall: true })
+      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: span(h, h + HOUR), raw: rain[h] })
+    } else byBlock.push({ ...b, time: span(t, t + BLOCK), tall: true })
   }
   const parts = []
   let likeliest = ""
   if (byHour.length) {
     const total = byHour.reduce((a, b) => a + b.inches, 0)
     const top = byHour.reduce((a, b) => (b.raw.chance > a.raw.chance || (b.raw.chance === a.raw.chance && b.inches > a.inches) ? b : a))
-    likeliest = top.raw.chance < 0.1 ? "Little chance of rain in any hour" : "Rain likeliest around " + top.time + ", " + top.chance
+    likeliest = top.raw.chance < 0.1 ? "Little chance of rain in any hour" : "Rain likeliest " + top.time + ", " + top.chance
     parts.push({
       title: "Weather Service, hour by hour",
       about: day.rest ? "" : amount({ inches: total }) + " in over these hours. " + likeliest + ".",
@@ -739,7 +765,7 @@ function dayDetail(f, day, now) {
   const high = amount(known.reduce((a, b) => (b.inches > a.inches ? b : a), known[0] || null))
   const spread = known.length < 2 ? "" : low === high ? "The models agree on " + high + " in." : "The models range from " + low + " to " + high + " in."
   return {
-    key: day.key, name: day.name, date: day.date, summary, spread, times, models, parts,
+    key: day.key, color: boxColor(day.main, HEAVY_DAY), name: day.name, date: day.date, summary, spread, times, models, parts,
     chance: percent(day.main), amount: amount(day.main) + " in", rest: !!day.rest,
     whole: day.rest ? "Rest of today, from the Weather Service hours below" :
       day.label === "Today" ? "Rest of today, 3-model blend (no hourly forecast right now)" : "Whole day, 3-model blend",
@@ -754,13 +780,13 @@ h1{font-size:28px;line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum{color:#6
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 18px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
-button[aria-pressed=true]{background:#62b0f5;color:#0f1c30}button[aria-pressed=true] small{color:#0f1c30}
+#days button small{color:#fff}#days{padding-top:4px;padding-bottom:4px}#days button[aria-pressed=true]{box-shadow:0 0 0 3px #fff}#view button[aria-pressed=true]{background:#fff;color:#0f1c30}
 #tools{display:flex;gap:8px;margin:0 0 6px}#tools button{flex:1;min-height:44px}#tools button:disabled{opacity:.5}#tools .new{background:#62b0f5;color:#0f1c30}
 #status{min-height:18px;margin:0 0 14px;font-size:13px;color:#b4c4da}
 #view{display:flex;gap:4px;margin:0 0 16px;padding:4px;border-radius:12px;background:#22385a}#view button{flex:1;min-height:44px}
 [hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
 h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
-.row{display:flex;align-items:center}.row .when{flex:0 0 90px;padding-right:8px;white-space:pre-line;font-size:13px;color:#b4c4da}
+.row{display:flex;align-items:center}.row .when{flex:0 0 112px;padding-right:8px;white-space:nowrap;font-size:13px;color:#b4c4da}
 .row .block{flex:1;min-height:34px;flex-direction:row;gap:14px}.row.tall .block{min-height:64px}
 .row .block b{flex:0 0 52px;text-align:right;font-size:17px}.row .block span{flex:0 0 60px;font-size:15px;font-variant-numeric:tabular-nums}
 .head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b4c4da}
@@ -770,14 +796,14 @@ h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-w
 .note{margin:22px 0 0;font-size:13px;color:#b4c4da;overflow-wrap:anywhere}a{color:#8cc4f5}
 </style></head><body><h1 id="title"></h1><p id="sum"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
 <p class="note" id="about"></p>
-<p class="note">Each box shows the chance of 0.01 in or more and the average rain. Brighter blue means heavier rain per hour. An hour's chance is usually lower than the whole day's.</p>
+<p class="note">Each box shows the chance of 0.01 in or more and the average rain. The bluer the box, the heavier the rain per hour, and gray means none to measure. The day buttons are colored the same way by the day's inches. An hour's chance is usually lower than the whole day's.</p>
 <p class="note" id="hours"></p>
 <p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
 const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
-const paint=(e,b)=>{e.style.background="rgba(56,132,206,"+(0.13+0.87*b.shade).toFixed(2)+")";add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount)}
+const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount)}
 let day=D.days[0].key,view=D.view
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
 $("title").textContent=D.place+", "+d.name+" "+d.date
@@ -799,7 +825,7 @@ paint(e,b)}))}
 const build=()=>{$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
 for(const e of document.querySelectorAll(".end"))e.textContent=D.end
 $("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get the new version":"Update widget";$("update").className=D.waiting?"new":""
-for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
+for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;b.style.background=d.color;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
 for(const part of D.credits.split(/(https:\\/\\/\\S+\\.pdf|Open-Meteo\\.com|CC BY 4\\.0|weather\\.gov|\\n\\n)/)){
 if(part==="\\n\\n"){add($("credits"),"br");add($("credits"),"br");continue}
 const u=part.startsWith("https")?part:{"Open-Meteo.com":"https://open-meteo.com/","CC BY 4.0":"https://creativecommons.org/licenses/by/4.0/","weather.gov":"https://www.weather.gov/mtr/"}[part]
