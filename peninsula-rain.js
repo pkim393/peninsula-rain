@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 15
+const VERSION = 16
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -835,7 +835,7 @@ function dayDetail(f, day, now) {
 const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box;min-width:0}
-body{margin:0;padding:36px 14px 40px;background:#0b0b0d;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
+body{margin:0;padding:18px 14px 40px;background:#0b0b0d;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
 #top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;margin:0 0 6px}h1{font-size:min(24px,5.8vw);line-height:1.1;margin:0;white-space:nowrap}
 select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#fff;font:600 16px/1.2 -apple-system,system-ui,sans-serif;-webkit-appearance:none;appearance:none;background:#26262a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center}select:disabled{opacity:.5}p{margin:0 0 8px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-6px}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 6px;padding:0 14px}
@@ -847,10 +847,10 @@ button small{display:block;font-weight:400;font-size:12px;color:#b3b3ba}
 #status{min-height:18px;margin:0 0 4px;font-size:13px;color:#b3b3ba}
 [hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{display:flex;align-items:center;gap:10px;padding:0;text-align:left;font-size:26px;line-height:1.2}#list .head span{font-size:17px;color:#fff;white-space:nowrap}#list .head small{flex:1;font-size:13px;font-weight:400;color:#b3b3ba}
 h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}h2 small{display:block;font-size:13px;font-weight:400;color:#b3b3ba}
-.row,.key{display:grid;grid-template-columns:122px .85fr 1fr 1.45fr;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b3b3ba}
+.row,.key{display:grid;grid-template-columns:112px 44px 50px 52px;justify-content:space-between;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b3b3ba}
 .row{width:100%;min-height:30px;margin:0 0 2px;border-radius:7px;color:#fff;font-weight:400;font-size:15px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}.row.tall{min-height:44px}
 .row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy em{color:#ffdc94;font-weight:700}
-@media(max-width:359px){#tools button{padding:0 5px;font-size:12px}.row,.key{grid-template-columns:104px .85fr 1fr 1.4fr;padding:0 6px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
+@media(max-width:359px){#tools button{padding:0 5px;font-size:12px}.row,.key{grid-template-columns:100px 40px 44px 46px;padding:0 6px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
 .head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b3b3ba}
 .time{font-size:13px;color:#b3b3ba;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
