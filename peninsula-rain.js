@@ -21,7 +21,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 17
+const VERSION = 18
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo" // until one is picked on the page
@@ -489,7 +489,8 @@ const windyRain = r => !!r && r.chance >= 0.5 && r.gust !== null && r.gust >= WI
 // "Windy rain 8 AM–1 PM, gusts 32 mph" for a day's hours still to come, or nothing.
 function windLine(f, day, short) {
   const hours = []
-  for (let h = Math.max(day.start, Math.floor(f.now / HOUR) * HOUR); f.hours && h < day.end; h += HOUR) {
+  // Today starts now, partway through an hour, so round down after the comparison. rain is kept by whole hours.
+  for (let h = Math.floor(Math.max(day.start, f.now) / HOUR) * HOUR; f.hours && h < day.end; h += HOUR) {
     if (windyRain(f.hours.rain[h])) hours.push(h)
   }
   if (!hours.length) return ""
