@@ -20,8 +20,12 @@
 // of Models. The rest of today is added up from those hours too, because the three models' 6-hour blocks
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
+// The same file also runs the browser version: index.html stands in for the parts of Scriptable that the page
+// needs, then loads this file. There, config.runsInBrowser is set and no widget is drawn.
+
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 18
+const VERSION = 19
+const ON_WEB = !!config.runsInBrowser
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo" // until one is picked on the page
@@ -53,8 +57,10 @@ const MODELS_AT = { "SF west, de Young": "SF east, Caltrain" }
 const MODELS = [
   { id: "ecmwf_ifs025_ensemble", label: "Euro", stepHours: 3, weight: 0.25 },
   { id: "ecmwf_aifs025_ensemble", label: "Euro AI", stepHours: 6, weight: 0.5 },
-  { id: "google_weathernext2_ensemble", label: "Google v2", stepHours: 6, weight: 0.25 },
+  { id: "google_weathernext2_ensemble", label: "Google v2", stepHours: 6, weight: 0.25, blendOnly: ON_WEB },
 ]
+// blendOnly: Google's terms let anyone see results its data can't be read back from, like the blend, but its own
+// numbers only go to people you know. So the public page has no Google column and never shows Google alone.
 // Weights: over Nov 2025 to Dec 2026, two parts Euro AI to one part Euro missed less than an even split.
 // Google has no past forecasts to test yet, so it gets the smaller share.
 
@@ -81,7 +87,7 @@ const GAUGES = {
 const GOOGLE_TERMS = "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf"
 const CREDITS = "Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF, Google WeatherNext 2 and, for the hours, " +
   "the National Weather Service's National Blend of Models. " +
-  "Totals, averages, corrections, rain chances and the blend are worked out by this widget.\n\n" +
+  "Totals, averages, corrections, rain chances and the blend are worked out here.\n\n" +
   "© 2024-6 Google LLC, whose machine learning models were used to create the experimental data made " +
   "available under the following licence terms " + GOOGLE_TERMS + ". This data is intended for " +
   "experimental modelling only and is not intended, validated, or approved for real world use.\n\n" +
@@ -91,7 +97,7 @@ const ZONE = "America/Los_Angeles"
 const HOUR = 3600000
 const BLOCK = 6 * HOUR
 const MOST_OF_A_DAY = 18 * HOUR // a shorter "rest of today" keeps the raw chance
-const REUSE = 1 * HOUR // a saved forecast younger than this is used as it is
+const REUSE = ON_WEB ? HOUR / 4 : HOUR // a saved forecast younger than this is used as it is
 const JUST_NOW = HOUR / 60 // the same, after a tap on Refresh
 const TOO_OLD = 48 * HOUR // an older one is not shown at all
 const HOURLY_MODEL = "ncep_nbm_conus"
@@ -229,6 +235,7 @@ function blend(rains) {
   let weight = 0
   let inches = 0
   let chance = 0
+  if (!rains.some((r, i) => r && !MODELS[i].blendOnly)) return null
   rains.forEach((r, i) => {
     if (!r) return
     weight += MODELS[i].weight
@@ -391,7 +398,7 @@ async function download() {
 
 // Whether a newer version is out. Looks at most every 6 hours, and never gets in the forecast's way.
 async function updateWaiting(now) {
-  if (!UPDATE_URL) return false
+  if (!UPDATE_URL || ON_WEB) return false
   const files = FileManager.local()
   const path = files.joinPath(files.documentsDirectory(), "peninsula-rain-newest.json")
   try {
@@ -435,6 +442,7 @@ function install(code) {
 // If the widget itself breaks, a newer or the previous version is still one tap away.
 async function rescue(error) {
   console.log(error)
+  if (ON_WEB) return config.showProblem("Something went wrong. Reload the page, or try again later.")
   if (config.runsInWidget) {
     Script.setWidget(message("Something went wrong. Tap to fix it."))
     return
@@ -804,7 +812,7 @@ function dayDetail(f, day, now) {
       t += size
     }
     return column(m.label, day.rain[i], blocks)
-  })
+  }).filter((_, i) => !MODELS[i].blendOnly)
   const mixed = []
   const byHour = []
   const byBlock = []
@@ -882,7 +890,7 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 <p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
-<p class="note">The place you pick at the top is saved, and the Home Screen widget follows it the next time iOS refreshes the widget. A widget with a place typed in Edit Widget, under Parameter, keeps that place. The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
+<p class="note"><span id="saved"></span> The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
 <p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. Amounts for San Jose, SJC and Sunnyvale are scaled to the gauge at SJC. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
@@ -896,7 +904,7 @@ $("sum").textContent=d.summary;$("wind").textContent=d.wind;$("wind").hidden=!d.
 $("about").textContent=(wide?"Each column is one model, in its own forecast blocks. "+(d.rest?"The block under way includes rain that may already have fallen, so no total is given for the rest of today. Tap Blend for that.":"The line at the top is the blend."):d.rest?"":D.recipe+" "+d.spread)+(d.rest&&!wide?"":D.missing)
 for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
-const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
+const l=$("list"),g=$("grid");l.textContent=g.textContent="";if(wide)$("about").textContent+=D.leftOut;l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
 for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");add(k,"span");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
 for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r);e.style.background="linear-gradient(90deg,#155fca "+r.bar+"%,#1a1a1d "+r.bar+"%)"}}
@@ -907,7 +915,7 @@ for(const m of cols){const h=add(g,"div",m.label,"head");if(!d.rest){add(h,"span
 d.times.forEach((t,i)=>{const[a,b,c]=t.split(" "),e=add(g,"div",a+" "+b,"time");if(c)add(e,"i",c);e.style.gridArea=(i+2)+"/1"})
 cols.forEach((m,c)=>m.blocks.forEach(b=>{const e=add(g,"div","","block");e.style.gridArea=(b.row+2)+"/"+(c+2)+"/span "+b.rows
 paint(e,b)}))}
-const build=()=>{$("place").textContent="";for(const p of D.places)add($("place"),"option",p).value=p;$("place").value=D.place;$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
+const build=()=>{$("place").textContent="";for(const p of D.places)add($("place"),"option",p).value=p;$("place").value=D.place;$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours;$("saved").textContent=D.saved
 for(const e of document.querySelectorAll(".end"))e.textContent=D.end
 $("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get update":"Update";$("update").className=D.waiting?"new":""
 for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;b.style.background=d.color;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
@@ -921,7 +929,7 @@ for(const b of $("view").children)b.addEventListener("click",()=>{view=b.dataset
 // Refresh and Update are asked of the script through an address it catches. It answers with receive().
 let wait=0
 const free=on=>{clearTimeout(wait);$("refresh").disabled=$("update").disabled=$("place").disabled=!on;if(on)$("place").value=D.place}
-const ask=(what,words)=>{free(false);$("status").textContent=words;wait=setTimeout(()=>{free(true);$("status").textContent="That took too long. Check your connection and try again."},45000);location.href="peninsula-rain://"+what}
+const ask=(what,words)=>{free(false);$("status").textContent=words;wait=setTimeout(()=>{free(true);$("status").textContent="That took too long. Check your connection and try again."},45000);(window.tellScript||(to=>{location.href=to}))("peninsula-rain://"+what)}
 $("refresh").addEventListener("click",()=>ask("refresh","Getting the latest forecast…"))
 $("place").addEventListener("change",()=>{const p=$("place").value;ask("place/"+encodeURIComponent(p),"Getting "+p+"…")})
 $("update").addEventListener("click",()=>ask("update","Looking for a new version…"))
@@ -934,7 +942,7 @@ async function pageData(f, now, advanced) {
   const waiting = await updateWaiting(now)
   return {
     place: f.place, places: LISTED.includes(f.place) ? LISTED : [f.place, ...LISTED], view: advanced ? "advanced" : "blend",
-    loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL, waiting, end: hourName(f.days[0].end),
+    loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL && !ON_WEB, waiting, end: hourName(f.days[0].end),
     hours: hours ? "Hours are the National Weather Service's National Blend of Models, run at " + clock(hours.run) +
       ". It is an automated forecast, so weather.gov can differ. Use it to judge when rain is likely, not to trust an exact hour. " +
       "The chance for the rest of today is worked out from the hours still to come, in a way fitted to past rain gauge readings. " +
@@ -942,7 +950,11 @@ async function pageData(f, now, advanced) {
       "The Weather Service's hourly forecast didn't load or is out of date, so every day, today included, shows the 3-model blend and its 6-hour blocks.",
     recipe: "One forecast blended from three models: " + MODELS.map(m => Math.round(m.weight * 100) + "% " + m.label).join(", ") + ".",
     missing: f.missing.length ? " " + f.missing.join(" and ") + " didn't load, so the rest share its weight." : "",
-    credits: CREDITS + (UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
+    leftOut: MODELS.some(m => m.blendOnly) ? " Google's forecast is in the blend, but its terms don't allow its own column on a public page." : "",
+    saved: ON_WEB ? "The place you pick at the top is remembered in this browser. To open this page like an app, choose Add to Home Screen in the browser's Share or menu button." :
+      "The place you pick at the top is saved, and the Home Screen widget follows it the next time iOS refreshes the widget. " +
+      "A widget with a place typed in Edit Widget, under Parameter, keeps that place.",
+    credits: CREDITS + (ON_WEB ? "\n\nFor personal, noncommercial use. Version " + VERSION + "." : UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
     days: f.days.map(d => dayDetail(f, d, now)),
   }
 }
@@ -1059,8 +1071,23 @@ async function main() {
   Script.complete()
 }
 
+// Google's terms don't allow a service built on its data in these countries. Told by the device's own time zone.
+const NOT_OFFERED = ["Asia/Tokyo", "Asia/Seoul", "Asia/Jakarta", "Asia/Pontianak", "Asia/Makassar", "Asia/Jayapura",
+  "America/Havana", "Asia/Tehran", "Asia/Pyongyang", "Europe/Simferopol"]
+
+// The browser version: only the page.
+async function openInBrowser() {
+  const now = Date.now()
+  if (NOT_OFFERED.includes(Intl.DateTimeFormat().resolvedOptions().timeZone)) {
+    return config.showProblem("This forecast isn't offered where you are, because of the terms of the Google data in it.")
+  }
+  const f = await loadForecast(pickedPlace() || DEFAULT_PLACE, now)
+  if (f.ready) await showDays(f, now, false, false)
+  else config.showProblem("The forecast didn't load. Check your connection and reload the page. If it keeps happening, the free forecast service may be at its daily limit for your network, which resets at " + hourName(Math.ceil(now / (24 * HOUR)) * 24 * HOUR) + " Pacific.")
+}
+
 try {
-  await main()
+  await (ON_WEB ? openInBrowser() : main())
 } catch (e) {
   await rescue(e)
   Script.complete()

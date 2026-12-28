@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peninsula Rain</title>
+<meta name="description" content="Bay Area rain forecast by the hour and day, from San Francisco to San Jose.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rain">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+html{background:#0b0b0d;-webkit-text-size-adjust:100%}
+body{color:#fff;font:17px/1.4 -apple-system,system-ui,sans-serif}
+html body{max-width:600px;margin:0 auto}
+#wait{padding:30vh 14px 0;margin:0;text-align:center;color:#b3b3ba}
+button,select{cursor:pointer}
+</style>
+</head>
+<body>
+<p id="wait" role="status">Loading the forecast…</p>
+<noscript><p id="wait">This page needs JavaScript.</p></noscript>
+<script>
+// The browser version of Peninsula Rain. The forecast, the math and the page itself are in peninsula-rain.js,
+// the same file the iPhone widget runs in the Scriptable app. This page only stands in for the few parts of
+// Scriptable which that file uses to load, save and show a forecast.
+{
+  const problem = words => { const p = document.getElementById("wait"); if (p) p.textContent = words }
+  const cantStart = () => problem("This page couldn't start. Reload it, or try a newer browser.")
+  window.addEventListener("error", cantStart)
+  window.config = { runsInBrowser: true, showProblem: problem }
+  window.args = {}
+  window.Color = class {}
+
+  // Saved files: the picked place and recent forecasts. Kept in this browser, or in memory if it won't keep them.
+  const memory = new Map()
+  const stored = job => { try { return job(localStorage) } catch (e) { return null } }
+  const read = path => (memory.has(path) ? memory.get(path) : stored(s => s.getItem(path)))
+  const files = {
+    documentsDirectory: () => "peninsula-rain",
+    joinPath: (folder, name) => folder + "/" + name,
+    fileExists: path => read(path) !== null,
+    readString: read,
+    writeString(path, text) {
+      memory.set(path, text)
+      const kept = stored(s => (s.setItem(path, text), true))
+      if (kept) return
+      // Full: drop the saved forecasts and keep the newest.
+      stored(s => Object.keys(s).filter(k => k.startsWith("peninsula-rain/") && k.endsWith(".json")).forEach(k => s.removeItem(k)))
+      stored(s => { s.removeItem(path); s.setItem(path, text) })
+    },
+  }
+  window.FileManager = { local: () => files }
+
+  window.Request = class {
+    constructor(url) { this.url = url }
+    async loadJSON() {
+      const stop = new AbortController()
+      const timer = setTimeout(() => stop.abort(), (this.timeoutInterval || 30) * 1000)
+      try {
+        const reply = await fetch(this.url, { signal: stop.signal, cache: "no-store", credentials: "omit" })
+        if (!reply.ok) throw new Error("HTTP " + reply.status)
+        return await reply.json()
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
+
+  const runInPage = code => {
+    const e = document.createElement("script")
+    e.textContent = code
+    document.body.append(e)
+    e.remove()
+  }
+  let loaded = 0
+  window.WebView = class {
+    async loadHTML(html) {
+      const page = new DOMParser().parseFromString(html, "text/html")
+      const code = [...page.querySelectorAll("script")].map(e => (e.remove(), e.textContent))
+      document.head.prepend(...page.querySelectorAll("style"))
+      document.body.replaceChildren(...page.body.childNodes)
+      window.tellScript = url => this.shouldAllowRequest({ url })
+      window.removeEventListener("error", cantStart)
+      code.forEach(runInPage)
+      loaded = Date.now()
+    }
+    async evaluateJavaScript(code) {
+      runInPage(code)
+      if (!code.startsWith("receive(null")) loaded = Date.now()
+    }
+    present() { return new Promise(() => {}) } // the page stays open
+  }
+
+  // Coming back to a page left open gets the newest forecast.
+  document.addEventListener("visibilitychange", () => {
+    const button = document.getElementById("refresh")
+    if (!document.hidden && button && !button.disabled && Date.now() - loaded > 30 * 60000) button.click()
+  })
+}
+</script>
+<script type="module" src="peninsula-rain.js" onerror="document.getElementById('wait').textContent='The page didn\'t load. Check your connection and reload.'"></script>
+</body>
+</html>
