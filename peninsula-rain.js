@@ -1,6 +1,6 @@
 // Peninsula Rain: a Home Screen and Lock Screen widget for the free Scriptable app.
-// Tap the widget to see today's rain by time of day. Buttons on that page open the other days.
-// To change the place, long-press the widget, tap Edit Widget, and type a place below into Parameter.
+// Tap the widget to see today's rain by time of day. That page also has the other days and places.
+// To change the widget's own place, long-press the widget, tap Edit Widget, and type a place below into Parameter.
 // For the three models side by side on a large widget, type Advanced, or San Jose, Advanced.
 // Personal, noncommercial use. Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF and Google.
 // Google v2 is WeatherNext 2. The free feed has only the average of WeatherNext 3, so no rain chance.
@@ -20,19 +20,34 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 11
+const VERSION = 12
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
 const PLACES = {
-  "San Francisco": [37.768, -122.388],
-  "SFO": [37.619, -122.375],
+  "SF east, Caltrain": [37.7765, -122.3946], // 4th and King, by Mission Bay
+  "SF west, de Young": [37.7715, -122.4687], // Golden Gate Park, by the Inner Sunset
+  "SFO airport": [37.619, -122.375],
   "San Mateo": [37.56, -122.32],
   "Redwood City": [37.485, -122.236],
   "Menlo Park": [37.453, -122.182],
+  "Sunnyvale": [37.3688, -122.0363], // a point in SJC's model cell, so its correction applies
+  "SJC airport": [37.3639, -121.9289],
+  // Not in the page's list, but they work in Parameter.
+  "San Francisco": [37.768, -122.388],
   "Palo Alto": [37.442, -122.143],
   "San Jose": [37.335, -121.89],
 }
+const LISTED = Object.keys(PLACES).slice(0, 8)
+// Other names Parameter takes.
+const ALSO = {
+  "sfo": "SFO airport", "sjc": "SJC airport",
+  "sf east": "SF east, Caltrain", "caltrain": "SF east, Caltrain", "mission bay": "SF east, Caltrain", "94107": "SF east, Caltrain",
+  "sf west": "SF west, de Young", "de young": "SF west, de Young", "inner sunset": "SF west, de Young", "94118": "SF west, de Young",
+}
+// Where the three models are read, if not at the place itself. They are too coarse to tell San Francisco's
+// sides apart, and at the de Young's height the feed would switch Euro to a cell in Marin.
+const MODELS_AT = { "SF west, de Young": "SF east, Caltrain" }
 // Columns, left to right.
 const MODELS = [
   { id: "ecmwf_ifs025_ensemble", label: "Euro", stepHours: 3, weight: 0.25 },
@@ -56,8 +71,12 @@ const FITS = {
   ecmwf_aifs025_ensemble: EURO_AI_FIT,
   google_weathernext2_ensemble: EURO_AI_FIT,
 }
-// The gauge each place is corrected against. The others share SFO's model cell.
-const GAUGES = { "San Francisco": "sf", "San Jose": "sanJose" }
+// The gauge each place is corrected against. The others share SFO's model cell. Sunnyvale has no gauge in the
+// fit, but it gets as much rain a year as SJC (13.5 in at Moffett Field and at SJC, 1991 to 2020).
+const GAUGES = {
+  "SF east, Caltrain": "sf", "SF west, de Young": "sf", "San Francisco": "sf",
+   "Sunnyvale": "sanJose", "SJC airport": "sanJose", "San Jose": "sanJose",
+}
 const GOOGLE_TERMS = "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf"
 const CREDITS = "Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF, Google WeatherNext 2 and, for the hours, " +
   "the National Weather Service's National Blend of Models. " +
@@ -185,7 +204,7 @@ function rainIn(hourly, stepHours, start, end) {
   }
 }
 
-// San Jose's model cell sits toward the mountains and reads too wet, so its amounts are scaled down.
+// SJC's model cell sits toward the mountains and reads too wet, so its amounts are scaled down.
 function scaled(r, model, place) {
   return r && { ...r, inches: r.inches * (GAUGES[place] === "sanJose" ? FITS[model.id].sanJoseAmount : 1) }
 }
@@ -237,7 +256,7 @@ async function loadModel(model, place, now, reuse) {
   }
   if (saved && now - saved.at < reuse) return saved
   try {
-    const [lat, lon] = PLACES[place]
+    const [lat, lon] = PLACES[MODELS_AT[place] || place]
     const request = new Request(
       "https://ensemble-api.open-meteo.com/v1/ensemble?latitude=" + lat + "&longitude=" + lon +
       "&models=" + model.id + "&hourly=precipitation&temporal_resolution=native" +
@@ -529,7 +548,7 @@ function small(f) {
 
 function title(w, f, right, size = 11) {
   const row = w.addStack()
-  put(row, f.place, Font.semiboldSystemFont(13))
+  put(row, f.place, Font.semiboldSystemFont(f.place.length > 14 ? 11 : 13))
   row.addSpacer()
   put(row, right, Font.systemFont(size), SOFT)
 }
@@ -584,7 +603,7 @@ function medium(f) {
 
 function largeTop(f, days, advanced) {
   const w = base()
-  title(w, f, "Chance and inches, days end " + hourName(days[0].end))
+  title(w, f, (f.place.length > 14 ? "Inches" : "Chance and inches") + ", days end " + hourName(days[0].end))
   w.addSpacer(2)
   put(w, headline(f, days, advanced), Font.semiboldSystemFont(15), BLUE)
   const windy = windLine(f, days[0])
@@ -815,7 +834,8 @@ const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box;min-width:0}
 body{margin:0;padding:18px 14px 40px;background:#0f1c30;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
-h1{font-size:min(28px,6.8vw);line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
+#top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;margin:0 0 8px}h1{font-size:min(24px,5.8vw);line-height:1.1;margin:0;white-space:nowrap}
+select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#fff;font:600 16px/1.2 -apple-system,system-ui,sans-serif;-webkit-appearance:none;appearance:none;background:#22385a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center}select:disabled{opacity:.5}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 10px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
@@ -834,12 +854,13 @@ h2{font-size:15px;margin:16px 0 8px}h2 small{display:block;font-size:13px;font-w
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .block b{font-size:16px}.block span{font-size:13px}
 .note{margin:22px 0 0;font-size:13px;color:#b4c4da;overflow-wrap:anywhere}a{color:#8cc4f5}
-</style></head><body><h1 id="title"></h1><p id="sum"></p><p id="wind"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
+</style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
 <p class="note" id="about"></p>
 <p class="note">Each box shows the chance of 0.01 in or more and the average rain. The bluer the box, the heavier the rain per hour, and gray means none to measure. The day buttons are colored the same way by the day's inches. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
-<p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
+<p class="note">The list at the top changes this page only. The Home Screen widget keeps the place set in Edit Widget, under Parameter. The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
+<p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. Amounts for San Jose, SJC and Sunnyvale are scaled to the gauge at SJC. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
 const $=i=>document.getElementById(i)
@@ -847,7 +868,7 @@ const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.text
 const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.gust)add(e,"em",b.gust);if(b.windy)e.classList.add("windy")}
 let day=D.days[0].key,view=D.view
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
-$("title").textContent=D.place+", "+d.name+" "+d.date
+$("title").textContent=d.name+" "+d.date
 $("sum").textContent=d.summary;$("wind").textContent=d.wind;$("wind").hidden=!d.wind
 $("about").textContent=(wide?"Each column is one model, in its own forecast blocks. "+(d.rest?"The block under way includes rain that may already have fallen, so no total is given for the rest of today. Tap Blend for that.":"The line at the top is the blend."):d.rest?"":D.recipe+" "+d.spread)+(d.rest&&!wide?"":D.missing)
 for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
@@ -863,7 +884,7 @@ for(const m of cols){const h=add(g,"div",m.label,"head");if(!d.rest){add(h,"span
 d.times.forEach((t,i)=>{const[a,b,c]=t.split(" "),e=add(g,"div",a+" "+b,"time");if(c)add(e,"i",c);e.style.gridArea=(i+2)+"/1"})
 cols.forEach((m,c)=>m.blocks.forEach(b=>{const e=add(g,"div","","block");e.style.gridArea=(b.row+2)+"/"+(c+2)+"/span "+b.rows
 paint(e,b)}))}
-const build=()=>{$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
+const build=()=>{$("place").textContent="";for(const p of D.places)add($("place"),"option",p).value=p;$("place").value=D.place;$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
 for(const e of document.querySelectorAll(".end"))e.textContent=D.end
 $("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get the new version":"Update widget";$("update").className=D.waiting?"new":""
 for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;b.style.background=d.color;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
@@ -876,11 +897,12 @@ build();document.querySelector("#days [aria-pressed=true]").scrollIntoView({inli
 for(const b of $("view").children)b.addEventListener("click",()=>{view=b.dataset.v;show()})
 // Refresh and Update are asked of the script through an address it catches. It answers with receive().
 let wait=0
-const free=on=>{clearTimeout(wait);$("refresh").disabled=$("update").disabled=!on}
+const free=on=>{clearTimeout(wait);$("refresh").disabled=$("update").disabled=$("place").disabled=!on;if(on)$("place").value=D.place}
 const ask=(what,words)=>{free(false);$("status").textContent=words;wait=setTimeout(()=>{free(true);$("status").textContent="That took too long. Check your connection and try again."},45000);location.href="peninsula-rain://"+what}
 $("refresh").addEventListener("click",()=>ask("refresh","Getting the latest forecast…"))
+$("place").addEventListener("change",()=>{const p=$("place").value;ask("place/"+encodeURIComponent(p),"Getting "+p+"…")})
 $("update").addEventListener("click",()=>ask("update","Looking for a new version…"))
-window.receive=(data,words,done)=>{free(true);if(data){D=data;build()}if(done)$("update").hidden=true;$("status").textContent=words}
+window.receive=(data,words,done)=>{if(data){D=data;build()}free(true);if(done)$("update").hidden=true;$("status").textContent=words}
 }</script></body></html>`
 
 // Everything the page shows.
@@ -888,7 +910,7 @@ async function pageData(f, now, advanced) {
   const hours = f.hours
   const waiting = await updateWaiting(now)
   return {
-    place: f.place, view: advanced ? "advanced" : "blend",
+    place: f.place, places: LISTED.includes(f.place) ? LISTED : [f.place, ...LISTED], view: advanced ? "advanced" : "blend",
     loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL, waiting, end: hourName(f.days[0].end),
     hours: hours ? "Hours are the National Weather Service's National Blend of Models, run at " + clock(hours.run) +
       ". It is an automated forecast, so weather.gov can differ. Use it to judge when rain is likely, not to trust an exact hour. " +
@@ -916,6 +938,15 @@ async function refreshed(place) {
   return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
 }
 
+// The answer to a new place in the list.
+async function moved(place) {
+  const now = Date.now()
+  const f = await loadForecast(place, now)
+  if (!f.ready) return [null, "Couldn't load " + place + ". Check your connection and try again."]
+  const data = await pageData(f, now, false)
+  return [data, data.loaded]
+}
+
 // The answer to a tap on Update.
 async function updated() {
   const { code, version } = await download()
@@ -928,6 +959,7 @@ async function showDays(f, now, advanced) {
   const data = await pageData(f, now, advanced)
   const view = new WebView()
   let work = null
+  let place = f.place
   const answer = async (job, failed) => {
     let reply
     try {
@@ -939,14 +971,20 @@ async function showDays(f, now, advanced) {
     await view.evaluateJavaScript("receive(" + reply.map(inPage).join(",") + ")", false)
   }
   const jobs = {
-    refresh: () => answer(() => refreshed(f.place), "Couldn't refresh. Check your connection and try again."),
+    refresh: () => answer(() => refreshed(place), "Couldn't refresh. Check your connection and try again."),
+    place: next => answer(async () => {
+      if (!Object.keys(PLACES).includes(next)) throw new Error("unknown place " + next)
+      const reply = await moved(next)
+      if (reply[0]) place = next
+      return reply
+    }, "Couldn't change the place. Try again."),
     update: () => answer(updated, "Couldn't update, so nothing was changed. Try again later."),
   }
-  // Taps on the two buttons arrive here. Links open in Safari, so the forecast stays where it is.
+  // Taps on the two buttons and the list of places arrive here. Links open in Safari, so the forecast stays where it is.
   view.shouldAllowRequest = request => {
-    const job = /^peninsula-rain:\/\/(refresh|update)/.exec(request.url)
+    const job = /^peninsula-rain:\/\/(refresh|update|place)\/?(.*)$/.exec(request.url)
     if (job) {
-      if (!work) work = jobs[job[1]]().catch(e => console.log(e)).then(() => { work = null })
+      if (!work) work = jobs[job[1]](decodeURIComponent(job[2])).catch(e => console.log(e)).then(() => { work = null })
       return false
     }
     if (!request.url.startsWith("https://")) return true
@@ -968,12 +1006,12 @@ async function main() {
   const typed = String(args.widgetParameter || query.place || "").toLowerCase()
   const advanced = /\badvanced\b/.test(typed) || query.view === "advanced"
   const name = typed.replace(/\badvanced\b/, "").replace(/^[\s,]+|[\s,]+$/g, "") || DEFAULT_PLACE.toLowerCase()
-  const place = Object.keys(PLACES).find(p => p.toLowerCase() === name)
+  const place = ALSO[name] || Object.keys(PLACES).find(p => p.toLowerCase() === name)
   let widget
   let forecast = null
   let retry = HOUR // so the rest of today keeps up
   if (!place) {
-    widget = message("Unknown place. Use one of: " + Object.keys(PLACES).join(", ") + ". You can add Advanced.")
+    widget = message("Unknown place. Use one of: " + LISTED.join(", ") + ". You can add Advanced.")
   } else {
     const f = await loadForecast(place, now)
     forecast = f
