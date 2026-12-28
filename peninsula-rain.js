@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 12
+const VERSION = 13
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -112,10 +112,10 @@ const TRACK = new Color("#FFFFFF", 0.14)
 
 // The more rain, the bluer. The square root spreads light amounts apart, where most of them are.
 const WINDY = 30 // gusts in mph that blow rain sideways, a first guess
-const HEAVY_HOUR = 0.25 // inches in an hour that get the full blue
+const HEAVY_HOUR = 0.25 // inches in an hour that get the full blue, or a full bar
 const HEAVY_DAY = 1.5 // the same for a whole day
 const wetness = (inches, heavy) => Math.sqrt(Math.min(1, inches / heavy))
-const PLAIN = "#1C2534" // no rain to measure
+const PLAIN = "#1A1A1D" // no rain to measure
 
 function shade(stops, t) {
   const at = t * (stops.length - 1)
@@ -128,7 +128,9 @@ function shade(stops, t) {
 }
 
 // Boxes and day buttons, dark enough for white text on every shade.
-const boxColor = (r, heavy) => (!r || r.inches < 0.005 ? PLAIN : shade(["#24405F", "#22569B", "#1668DC"], wetness(r.inches, heavy)))
+const boxColor = (r, heavy) => (!r || r.inches < 0.005 ? PLAIN : shade(["#1D4273", "#1B57A8", "#1668DC"], wetness(r.inches, heavy)))
+// How far across its row an hour's rain reaches, in percent. A 6-hour block goes by its average hour.
+const barWidth = (r, size) => (!r || r.inches < 0.005 ? 0 : Math.round(Math.max(3, Math.min(100, (r.inches / (size / HOUR) / HEAVY_HOUR) * 100))))
 // The widget's bars, bright enough to stand out from their track.
 const barColor = r => new Color(shade(["#C3D6EA", "#7DB4F0", "#2A84FF"], wetness(r.inches, HEAVY_DAY)))
 
@@ -768,7 +770,7 @@ function dayDetail(f, day, now) {
   }
   const block = (t, size, r) => ({
     row: (t - first) / slot, rows: size / slot, chance: percent(r), amount: r ? amount(r) + " in" : "",
-    inches: r ? r.inches : 0, color: boxColor(r, (HEAVY_HOUR * size) / HOUR), from: t, to: t + size,
+    inches: r ? r.inches : 0, color: boxColor(r, (HEAVY_HOUR * size) / HOUR), bar: barWidth(r, size), from: t, to: t + size,
   })
   const column = (label, r, blocks) => ({ label, chance: percent(r), amount: amount(r) + " in", blocks })
   const models = MODELS.map((m, i) => {
@@ -833,30 +835,30 @@ function dayDetail(f, day, now) {
 const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box;min-width:0}
-body{margin:0;padding:18px 14px 40px;background:#0f1c30;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
+body{margin:0;padding:36px 14px 40px;background:#0b0b0d;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
 #top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;margin:0 0 8px}h1{font-size:min(24px,5.8vw);line-height:1.1;margin:0;white-space:nowrap}
-select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#fff;font:600 16px/1.2 -apple-system,system-ui,sans-serif;-webkit-appearance:none;appearance:none;background:#22385a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center}select:disabled{opacity:.5}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
+select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#fff;font:600 16px/1.2 -apple-system,system-ui,sans-serif;-webkit-appearance:none;appearance:none;background:#26262a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center}select:disabled{opacity:.5}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 10px;padding:0 14px}
-button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
-button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
-#days button small{color:#fff}#days{padding-top:4px;padding-bottom:4px}#days button[aria-pressed=true]{box-shadow:0 0 0 3px #fff}#view button[aria-pressed=true]{background:#fff;color:#0f1c30}
-#tools{display:flex;gap:8px;margin:0 0 6px}#tools button{flex:1;min-height:44px}#tools button:disabled{opacity:.5}#tools .new{background:#62b0f5;color:#0f1c30}
-#status{min-height:18px;margin:0 0 8px;font-size:13px;color:#b4c4da}
-#view{display:flex;gap:4px;margin:0 0 12px;padding:4px;border-radius:12px;background:#22385a}#view button{flex:1;min-height:44px}
-[hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
-h2{font-size:15px;margin:16px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
-.row,.key{display:grid;grid-template-columns:122px .85fr 1fr 1.45fr;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b4c4da}
+button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#26262a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
+button small{display:block;font-weight:400;font-size:12px;color:#b3b3ba}
+#days button small{color:#fff}#days{padding-top:4px;padding-bottom:4px}#days button[aria-pressed=true]{box-shadow:0 0 0 3px #fff}#view button[aria-pressed=true]{background:#fff;color:#0b0b0d}
+#tools{display:flex;gap:8px;margin:0 0 6px}#tools button{flex:1;min-height:44px}#tools button:disabled{opacity:.5}#tools .new{background:#62b0f5;color:#0b0b0d}
+#status{min-height:18px;margin:0 0 8px;font-size:13px;color:#b3b3ba}
+#view{display:flex;gap:4px;margin:0 0 12px;padding:4px;border-radius:12px;background:#26262a}#view button{flex:1;min-height:44px}
+[hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b3b3ba}
+h2{font-size:15px;margin:16px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b3b3ba}
+.row,.key{display:grid;grid-template-columns:122px .85fr 1fr 1.45fr;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b3b3ba}
 .row{width:100%;min-height:30px;margin:0 0 2px;border-radius:7px;color:#fff;font-weight:400;font-size:15px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}.row.tall{min-height:44px}
-.row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy em{color:#ffd27a;font-weight:700}
+.row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy em{color:#ffdc94;font-weight:700}
 @media(max-width:359px){.row,.key{grid-template-columns:104px .85fr 1fr 1.4fr;padding:0 6px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
-.head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b4c4da}
-.time{font-size:13px;color:#b4c4da;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
+.head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b3b3ba}
+.time{font-size:13px;color:#b3b3ba;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .block b{font-size:16px}.block span{font-size:13px}
-.note{margin:22px 0 0;font-size:13px;color:#b4c4da;overflow-wrap:anywhere}a{color:#8cc4f5}
+.note{margin:22px 0 0;font-size:13px;color:#b3b3ba;overflow-wrap:anywhere}a{color:#8cc4f5}
 </style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
 <p class="note" id="about"></p>
-<p class="note">Each box shows the chance of 0.01 in or more and the average rain. The bluer the box, the heavier the rain per hour, and gray means none to measure. The day buttons are colored the same way by the day's inches. An hour's chance is usually lower than the whole day's.</p>
+<p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
 <p class="note">The list at the top changes this page only. The Home Screen widget keeps the place set in Edit Widget, under Parameter. The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
@@ -876,7 +878,7 @@ for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.
 const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
 for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");add(k,"span");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
-for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r)}}
+for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r);e.style.background="linear-gradient(90deg,#155fca "+r.bar+"%,#1a1a1d "+r.bar+"%)"}}
 return}
 g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
 add(g,"div")
@@ -991,7 +993,7 @@ async function showDays(f, now, advanced) {
     Safari.open(request.url)
     return false
   }
-  await view.loadHTML(PAGE.replace("__WINDY__", WINDY).replace("__DATA__", () => inPage(data)))
+  await view.loadHTML(PAGE.replace("__WINDY__", WINDY).replace("__HEAVY__", HEAVY_HOUR).replace("__DATA__", () => inPage(data)))
   await view.present(true)
   if (work) await work // an update under way when the page is closed still finishes
 }
