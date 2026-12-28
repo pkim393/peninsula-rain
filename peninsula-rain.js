@@ -1,6 +1,7 @@
 // Peninsula Rain: a Home Screen and Lock Screen widget for the free Scriptable app.
 // Tap the widget to see today's rain by time of day. That page also has the other days and places.
-// To change the widget's own place, long-press the widget, tap Edit Widget, and type a place below into Parameter.
+// The place picked there is saved, and the widget follows it. To give one widget a place of its own, long-press it,
+// tap Edit Widget, and type a place below into Parameter.
 // For the three models side by side on a large widget, type Advanced, or San Jose, Advanced.
 // Personal, noncommercial use. Weather data by Open-Meteo.com (CC BY 4.0), from ECMWF and Google.
 // Google v2 is WeatherNext 2. The free feed has only the average of WeatherNext 3, so no rain chance.
@@ -20,10 +21,10 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 16
+const VERSION = 17
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
-const DEFAULT_PLACE = "San Mateo"
+const DEFAULT_PLACE = "San Mateo" // until one is picked on the page
 const PLACES = {
   "SF east, Caltrain": [37.7765, -122.3946], // 4th and King, by Mission Bay
   "SF west, de Young": [37.7715, -122.4687], // Golden Gate Park, by the Inner Sunset
@@ -243,6 +244,22 @@ function check(data) {
   if (!keys.length || !h.time.length) throw new Error("no rain data")
   if (data.hourly_units.precipitation !== "mm") throw new Error("unexpected units")
   if (keys.some(k => h[k].some(v => v !== null && v < NOISE_MM))) throw new Error("impossible rain amount")
+}
+
+// ---------- The picked place ----------
+
+const pickPath = () => FileManager.local().joinPath(FileManager.local().documentsDirectory(), "peninsula-rain-place.txt")
+
+// The place last picked on the page, or null.
+function pickedPlace() {
+  try {
+    const files = FileManager.local()
+    const place = files.fileExists(pickPath()) ? files.readString(pickPath()) : null
+    return Object.keys(PLACES).includes(place) ? place : null
+  } catch (e) {
+    console.log(e)
+    return null
+  }
 }
 
 // ---------- Loading ----------
@@ -496,10 +513,13 @@ function put(where, words, font, color = WHITE) {
   return t
 }
 
-// What a tap opens. The place goes along, because the app can't see the widget's Parameter.
-function pageLink(f, advanced) {
+// What a tap opens. A place set in Parameter goes along, because the app can't see Parameter. Without one,
+// the page opens on the picked place, even if the widget hasn't caught up with it yet.
+function pageLink(f, advanced, own) {
   const run = URLScheme.forRunningScript()
-  return run + (run.includes("?") ? "&" : "?") + "place=" + encodeURIComponent(f.place) + (advanced ? "&view=advanced" : "")
+  const parts = own ? ["own=1", "place=" + encodeURIComponent(f.place)] : []
+  if (advanced) parts.push("view=advanced")
+  return parts.length ? run + (run.includes("?") ? "&" : "?") + parts.join("&") : run
 }
 
 // Text in a box of fixed width, so columns line up. iOS keeps at least 8 points for each flexible
@@ -861,7 +881,7 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 <p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
-<p class="note">The list at the top changes this page only. The Home Screen widget keeps the place set in Edit Widget, under Parameter. The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
+<p class="note">The place you pick at the top is saved, and the Home Screen widget follows it the next time iOS refreshes the widget. A widget with a place typed in Edit Widget, under Parameter, keeps that place. The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
 <p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. Amounts for San Jose, SJC and Sunnyvale are scaled to the gauge at SJC. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
@@ -940,13 +960,14 @@ async function refreshed(place) {
   return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
 }
 
-// The answer to a new place in the list.
-async function moved(place) {
+// The answer to a new place in the list. The place is saved for the widget and for the next time the page opens.
+async function moved(place, own) {
   const now = Date.now()
   const f = await loadForecast(place, now)
   if (!f.ready) return [null, "Couldn't load " + place + ". Check your connection and try again."]
   const data = await pageData(f, now, false)
-  return [data, data.loaded]
+  FileManager.local().writeString(pickPath(), place)
+  return [data, data.loaded + (own ? " The widget you tapped stays on " + own + "." : " Place saved.")]
 }
 
 // The answer to a tap on Update.
@@ -957,11 +978,12 @@ async function updated() {
   return [null, "The new version is installed. Close this page and tap the widget again to use it.", true]
 }
 
-async function showDays(f, now, advanced) {
+async function showDays(f, now, advanced, own) {
   const data = await pageData(f, now, advanced)
   const view = new WebView()
   let work = null
   let place = f.place
+  const widgetPlace = own ? f.place : null
   const answer = async (job, failed) => {
     let reply
     try {
@@ -976,7 +998,7 @@ async function showDays(f, now, advanced) {
     refresh: () => answer(() => refreshed(place), "Couldn't refresh. Check your connection and try again."),
     place: next => answer(async () => {
       if (!Object.keys(PLACES).includes(next)) throw new Error("unknown place " + next)
-      const reply = await moved(next)
+      const reply = await moved(next, widgetPlace)
       if (reply[0]) place = next
       return reply
     }, "Couldn't change the place. Try again."),
@@ -1007,11 +1029,14 @@ async function main() {
   // "San Jose", "Advanced" and "San Jose, Advanced" all work, in any order and case.
   const typed = String(args.widgetParameter || query.place || "").toLowerCase()
   const advanced = /\badvanced\b/.test(typed) || query.view === "advanced"
-  const name = typed.replace(/\badvanced\b/, "").replace(/^[\s,]+|[\s,]+$/g, "") || DEFAULT_PLACE.toLowerCase()
-  const place = ALSO[name] || Object.keys(PLACES).find(p => p.toLowerCase() === name)
+  const name = typed.replace(/\badvanced\b/, "").replace(/^[\s,]+|[\s,]+$/g, "")
+  const named = name ? ALSO[name] || Object.keys(PLACES).find(p => p.toLowerCase() === name) : DEFAULT_PLACE
+  // Only a place in Parameter beats the picked one. Links made before version 17 carry a place but not "own".
+  const own = !!name && (!!args.widgetParameter || query.own === "1")
+  const place = own ? named : pickedPlace() || named
   let widget
   let forecast = null
-  let retry = HOUR // so the rest of today keeps up
+  let retry = HOUR / 2 // so the rest of today and a newly picked place keep up; saved forecasts are reused for an hour
   if (!place) {
     widget = message("Unknown place. Use one of: " + LISTED.join(", ") + ". You can add Advanced.")
   } else {
@@ -1019,7 +1044,6 @@ async function main() {
     forecast = f
     if (!f.ready) {
       widget = message("No forecast could be loaded. It will try again by itself.")
-      retry = HOUR / 2
     } else if (family.startsWith("accessory")) widget = lockScreen(f, family)
     else if (family === "small") widget = small(f)
     else if (family === "medium") widget = medium(f)
@@ -1027,9 +1051,9 @@ async function main() {
   }
   widget.refreshAfterDate = new Date(Math.min(now + retry, dayWindows(now, 1)[0].end + 60000)) // the earliest time; iOS decides the real one
   const ready = forecast && forecast.ready
-  widget.url = ready ? pageLink(forecast, advanced) : URLScheme.forRunningScript()
+  widget.url = ready ? pageLink(forecast, advanced, own) : URLScheme.forRunningScript()
   if (config.runsInWidget) Script.setWidget(widget)
-  else if (ready) await showDays(forecast, now, advanced)
+  else if (ready) await showDays(forecast, now, advanced, own)
   else await widget.presentLarge()
   Script.complete()
 }
