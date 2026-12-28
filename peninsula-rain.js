@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 10
+const VERSION = 11
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -815,21 +815,20 @@ const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box;min-width:0}
 body{margin:0;padding:18px 14px 40px;background:#0f1c30;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
-h1{font-size:28px;line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
-#days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 18px;padding:0 14px}
+h1{font-size:min(28px,6.8vw);line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
+#days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 10px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
 #days button small{color:#fff}#days{padding-top:4px;padding-bottom:4px}#days button[aria-pressed=true]{box-shadow:0 0 0 3px #fff}#view button[aria-pressed=true]{background:#fff;color:#0f1c30}
 #tools{display:flex;gap:8px;margin:0 0 6px}#tools button{flex:1;min-height:44px}#tools button:disabled{opacity:.5}#tools .new{background:#62b0f5;color:#0f1c30}
-#status{min-height:18px;margin:0 0 14px;font-size:13px;color:#b4c4da}
-#view{display:flex;gap:4px;margin:0 0 16px;padding:4px;border-radius:12px;background:#22385a}#view button{flex:1;min-height:44px}
+#status{min-height:18px;margin:0 0 8px;font-size:13px;color:#b4c4da}
+#view{display:flex;gap:4px;margin:0 0 12px;padding:4px;border-radius:12px;background:#22385a}#view button{flex:1;min-height:44px}
 [hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
-h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
-.row{display:flex;align-items:center}.row .when{flex:0 0 112px;padding-right:8px;white-space:nowrap;font-size:13px;color:#b4c4da}
-.row .block{flex:1;min-height:34px;flex-direction:row;justify-content:flex-start;gap:12px;padding-left:6px}.row.tall .block{min-height:64px}
-.row .block b{flex:0 0 52px;text-align:right;font-size:17px}.row .block span{flex:0 0 60px;font-size:15px;font-variant-numeric:tabular-nums}
-.row .block em{flex:1;text-align:right;padding-right:12px;font-style:normal;font-size:14px;white-space:nowrap}.row .windy em{color:#ffd27a;font-weight:700}
-.key{display:flex;gap:12px;margin:0 0 4px;padding-left:118px;font-size:12px;color:#b4c4da}.key span{flex:0 0 52px;text-align:right}.key span+span{flex-basis:60px;text-align:left}.key span:last-child{flex:1;padding-right:12px;text-align:right}
+h2{font-size:15px;margin:16px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
+.row,.key{display:grid;grid-template-columns:122px .85fr 1fr 1.45fr;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b4c4da}
+.row{width:100%;min-height:30px;margin:0 0 2px;border-radius:7px;color:#fff;font-weight:400;font-size:15px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}.row.tall{min-height:44px}
+.row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy em{color:#ffd27a;font-weight:700}
+@media(max-width:359px){.row,.key{grid-template-columns:104px .85fr 1fr 1.4fr;padding:0 6px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
 .head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b4c4da}
 .time{font-size:13px;color:#b4c4da;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
@@ -855,8 +854,8 @@ for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===vi
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
 const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
-for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
-for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");const b=add(e,"div","","block");paint(b,r)}}
+for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");add(k,"span");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
+for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r)}}
 return}
 g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
 add(g,"div")
