@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 14
+const VERSION = 15
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -856,7 +856,7 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .block b{font-size:16px}.block span{font-size:13px}
 .note{margin:22px 0 0;font-size:13px;color:#b3b3ba;overflow-wrap:anywhere}a{color:#8cc4f5}
-</style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><div id="days"></div><div id="tools"><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><button id="refresh" aria-label="Refresh forecast">Refresh</button><button id="update">Update app</button></div><p id="status" role="status"></p><div id="list"></div><div id="grid"></div>
+</style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><div id="days"></div><div id="tools"><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><button id="refresh" aria-label="Refresh forecast">Refresh</button><button id="update">Update</button></div><p id="status" role="status"></p><div id="list"></div><div id="grid"></div>
 <p class="note" id="about"></p>
 <p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
@@ -888,7 +888,7 @@ cols.forEach((m,c)=>m.blocks.forEach(b=>{const e=add(g,"div","","block");e.style
 paint(e,b)}))}
 const build=()=>{$("place").textContent="";for(const p of D.places)add($("place"),"option",p).value=p;$("place").value=D.place;$("days").textContent=$("credits").textContent="";$("status").textContent=D.loaded;$("hours").textContent=D.hours
 for(const e of document.querySelectorAll(".end"))e.textContent=D.end
-$("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get update":"Update app";$("update").className=D.waiting?"new":""
+$("update").hidden=!D.updates;$("update").textContent=D.waiting?"Get update":"Update";$("update").className=D.waiting?"new":""
 for(const d of D.days){const b=add($("days"),"button",d.name);b.dataset.k=d.key;b.style.background=d.color;add(b,"small",d.date.slice(0,5));b.addEventListener("click",()=>{day=d.key;show()})}
 for(const part of D.credits.split(/(https:\\/\\/\\S+\\.pdf|Open-Meteo\\.com|CC BY 4\\.0|weather\\.gov|\\n\\n)/)){
 if(part==="\\n\\n"){add($("credits"),"br");add($("credits"),"br");continue}

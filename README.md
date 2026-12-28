@@ -2,7 +2,7 @@
 
 A Bay Area rain widget for iPhone. It runs in the free [Scriptable](https://scriptable.app/) app and shows the chance of rain and the expected amount for each day, from San Francisco to San Jose.
 
-The whole widget is one file, [`peninsula-rain.js`](peninsula-rain.js). To set it up, paste its code into a new script in Scriptable. After that, its **Update widget** button gets new versions from here.
+The whole widget is one file, [`peninsula-rain.js`](peninsula-rain.js). To set it up, paste its code into a new script in Scriptable. After that, the **Update** button on its forecast page gets new versions from here.
 
 ## Forecast data
 
