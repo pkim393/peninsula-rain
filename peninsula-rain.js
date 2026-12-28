@@ -20,7 +20,7 @@
 // can't tell how much of their rain has already fallen. Every other day is the 3-model blend.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 9
+const VERSION = 10
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo"
@@ -88,9 +88,11 @@ const NOISE_MM = -0.5 // the feed has rare values like -0.1; anything lower is b
 const WHITE = new Color("#FFFFFF")
 const SOFT = new Color("#B4C4DA")
 const BLUE = new Color("#62B0F5")
+const YELLOW = new Color("#FFD27A")
 const TRACK = new Color("#FFFFFF", 0.14)
 
 // The more rain, the bluer. The square root spreads light amounts apart, where most of them are.
+const WINDY = 30 // gusts in mph that blow rain sideways, a first guess
 const HEAVY_HOUR = 0.25 // inches in an hour that get the full blue
 const HEAVY_DAY = 1.5 // the same for a whole day
 const wetness = (inches, heavy) => Math.sqrt(Math.min(1, inches / heavy))
@@ -263,7 +265,7 @@ async function loadHours(place, now, reuse) {
   } catch (e) {
     saved = null
   }
-  if (!saved || now - saved.at >= reuse) {
+  if (!saved || now - saved.at >= reuse || !saved.hourly.wind_gusts_10m) {
     try {
       const [lat, lon] = PLACES[place]
       const get = path => {
@@ -275,9 +277,11 @@ async function loadHours(place, now, reuse) {
       const run = (await get("data/" + HOURLY_MODEL + "/static/meta.json")).last_run_initialisation_time * 1000
       if (!(run > 0)) throw new Error("no run time")
       const data = await get("v1/forecast?latitude=" + lat + "&longitude=" + lon + "&models=" + HOURLY_MODEL +
-        "&hourly=precipitation,precipitation_probability&forecast_days=3&timezone=GMT&timeformat=unixtime")
+        "&hourly=precipitation,precipitation_probability,wind_gusts_10m&wind_speed_unit=mph&forecast_days=3&timezone=GMT&timeformat=unixtime")
       check(data)
       if (data.hourly.precipitation_probability.some(v => v > 100)) throw new Error("impossible chance")
+      // Rain counts even without wind, but wind in another unit would mislead.
+      if (!data.hourly.wind_gusts_10m || !["mp/h", "mph"].includes(data.hourly_units.wind_gusts_10m)) data.hourly.wind_gusts_10m = []
       saved = { at: now, run, hourly: data.hourly }
       files.writeString(path, JSON.stringify(saved))
     } catch (e) {
@@ -285,12 +289,18 @@ async function loadHours(place, now, reuse) {
     }
   }
   if (!saved || now - saved.run > HOURLY_TOO_OLD) return null
+  // Rain is a total for the hour up to each time, gusts are for the time itself: take the stronger end of the hour.
+  const gusts = saved.hourly.wind_gusts_10m || []
+  const gust = i => {
+    const known = [gusts[i - 1], gusts[i]].filter(v => typeof v === "number" && v >= 0 && v < 200)
+    return known.length ? Math.round(Math.max(...known)) : null
+  }
   const rain = {}
   saved.hourly.time.forEach((t, i) => {
     const mm = saved.hourly.precipitation[i]
     const chance = saved.hourly.precipitation_probability[i]
     if (t * 1000 > saved.run + HOURLY_REACH || typeof mm !== "number" || typeof chance !== "number") return
-    rain[t * 1000 - HOUR] = { inches: Math.max(0, mm) / 25.4, chance: chance / 100 }
+    rain[t * 1000 - HOUR] = { inches: Math.max(0, mm) / 25.4, chance: chance / 100, gust: gust(i) }
   })
   return { run: saved.run, rain }
 }
@@ -318,7 +328,7 @@ async function loadForecast(place, now, reuse = REUSE) {
   })
   const times = loaded.filter(Boolean).map(f => f.at)
   const missing = MODELS.filter((m, i) => !days.some(d => d.rain[i])).map(m => m.label)
-  return { place, days, hours, loaded, missing, ready: days.some(d => d.blend), at: times.length ? Math.min(...times) : null }
+  return { place, now, days, hours, loaded, missing, ready: days.some(d => d.blend), at: times.length ? Math.min(...times) : null }
 }
 
 // ---------- New versions ----------
@@ -435,6 +445,25 @@ function clock(ms) {
   return new Date(ms).toLocaleString("en-US", { timeZone: ZONE, weekday: "short", hour: "numeric", minute: "2-digit" })
 }
 
+// Rain more likely than not, with gusts strong enough to blow it around.
+const windyRain = r => !!r && r.chance >= 0.5 && r.gust !== null && r.gust >= WINDY
+
+// "Windy rain 8 AM–1 PM, gusts 32 mph" for a day's hours still to come, or nothing.
+function windLine(f, day, short) {
+  const hours = []
+  for (let h = Math.max(day.start, Math.floor(f.now / HOUR) * HOUR); f.hours && h < day.end; h += HOUR) {
+    if (windyRain(f.hours.rain[h])) hours.push(h)
+  }
+  if (!hours.length) return ""
+  const gusts = "gusts " + Math.max(...hours.map(h => f.hours.rain[h].gust)) + " mph"
+  if (short) return "Windy, " + gusts
+  const [from, to] = [hours[0], hours[hours.length - 1] + HOUR]
+  if ((to - from) / HOUR > hours.length) return "Windy rain at times, " + gusts
+  // A day starts the evening before, so an evening start names its weekday.
+  const weekday = new Date(from).toLocaleString("en-US", { timeZone: ZONE, weekday: "short" })
+  return "Windy rain " + (weekday === day.name ? "" : weekday + " ") + hourSpan(from, to) + ", " + gusts
+}
+
 // ---------- Drawing ----------
 
 function put(where, words, font, color = WHITE) {
@@ -488,6 +517,8 @@ function small(f) {
   put(w, (today.label === "Today" ? "Rest of today " : today.name + " ") + today.date, Font.systemFont(11), SOFT)
   put(w, percent(r), Font.boldSystemFont(height >= 926 ? 30 : 26))
   put(w, r ? "rain, " + amount(r) + " in" : "no data", Font.mediumSystemFont(13), BLUE)
+  const windy = windLine(f, today, true)
+  if (windy) put(w, windy, Font.semiboldSystemFont(11), YELLOW)
   w.addSpacer()
   // The smallest widgets have no room for tomorrow's date.
   if (height >= 844) put(w, tomorrow.name + " " + tomorrow.date, Font.systemFont(11), SOFT)
@@ -510,9 +541,11 @@ function medium(f) {
   w.addSpacer(2)
   const second = w.addStack()
   second.centerAlignContent()
-  put(second, headline(f, days), Font.semiboldSystemFont(14), BLUE)
+  // The bars already show the wettest day, so windy rain takes the headline's place.
+  const windy = windLine(f, days[0])
+  put(second, windy || headline(f, days), Font.semiboldSystemFont(windy ? 13 : 14), windy ? YELLOW : BLUE)
   second.addSpacer()
-  put(second, days[0].rest ? "Today from NWS" : "3-model blend, inches", Font.systemFont(11), SOFT)
+  put(second, windy ? "Inches" : days[0].rest ? "Today from NWS" : "3-model blend, inches", Font.systemFont(11), SOFT)
   w.addSpacer()
   // A full bar is the wettest day, or half an inch if every day is lighter than that.
   const top = Math.max(0.5, ...days.map(d => (d.main ? d.main.inches : 0)))
@@ -554,6 +587,8 @@ function largeTop(f, days, advanced) {
   title(w, f, "Chance and inches, days end " + hourName(days[0].end))
   w.addSpacer(2)
   put(w, headline(f, days, advanced), Font.semiboldSystemFont(15), BLUE)
+  const windy = windLine(f, days[0])
+  if (windy) put(w, windy, Font.semiboldSystemFont(13), YELLOW)
   w.addSpacer()
   return w
 }
@@ -688,6 +723,13 @@ function hourName(ms) {
   return new Date(ms).toLocaleString("en-US", { timeZone: ZONE, hour: "numeric" })
 }
 
+// "3–4 PM" or "11 AM–12 PM"
+function hourSpan(a, b) {
+  const [from, to] = [hourName(a), hourName(b)]
+  const same = from.slice(-2) === to.slice(-2) && b - a < 12 * HOUR
+  return (same ? from.slice(0, -3) : from) + "–" + to
+}
+
 // One day as each model's own blocks, which fill it exactly, and as the main view's list: hours from the
 // Weather Service as far as they fill whole 6-hour blocks, then the blend's blocks.
 function dayDetail(f, day, now) {
@@ -725,11 +767,7 @@ function dayDetail(f, day, now) {
   const byHour = []
   const byBlock = []
   // "3–4 PM", "11 AM–12 PM", or "Sat 10–11 PM" for the evening before.
-  const span = (a, b) => {
-    const [from, to] = [hourName(a), hourName(b)]
-    const same = from.slice(-2) === to.slice(-2) && b - a < 12 * HOUR
-    return (weekday(a) !== day.name ? weekday(a) + " " : "") + (same ? from.slice(0, -3) : from) + "–" + to
-  }
+  const span = (a, b) => (weekday(a) !== day.name ? weekday(a) + " " : "") + hourSpan(a, b)
   for (let t = first; t < last; t += BLOCK) {
     const b = block(t, BLOCK, blend(MODELS.map((m, i) => (day.blend && !day.rain[i] ? null : part(i, t, BLOCK)))))
     mixed.push(b)
@@ -737,7 +775,7 @@ function dayDetail(f, day, now) {
     for (let h = Math.max(t, Math.floor(now / HOUR) * HOUR); h < t + BLOCK; h += HOUR) left.push(h)
     const rain = f.hours && f.hours.rain
     if (rain && !byBlock.length && left.every(h => rain[h])) {
-      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: span(h, h + HOUR), raw: rain[h] })
+      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: span(h, h + HOUR), gust: rain[h].gust === null ? "" : rain[h].gust + " mph", windy: windyRain(rain[h]), raw: rain[h] })
     } else byBlock.push({ ...b, time: span(t, t + BLOCK), tall: true })
   }
   const parts = []
@@ -767,6 +805,7 @@ function dayDetail(f, day, now) {
   return {
     key: day.key, color: boxColor(day.main, HEAVY_DAY), name: day.name, date: day.date, summary, spread, times, models, parts,
     chance: percent(day.main), amount: amount(day.main) + " in", rest: !!day.rest,
+    wind: windLine(f, day),
     whole: day.rest ? "Rest of today, from the Weather Service hours below" :
       day.label === "Today" ? "Rest of today, 3-model blend (no hourly forecast right now)" : "Whole day, 3-model blend",
   }
@@ -776,7 +815,7 @@ const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box;min-width:0}
 body{margin:0;padding:18px 14px 40px;background:#0f1c30;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
-h1{font-size:28px;line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum{color:#62b0f5;font-size:17px;font-weight:600}
+h1{font-size:28px;line-height:1.1;margin:0 0 4px}p{margin:0 0 14px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-10px}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 18px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#22385a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
@@ -787,33 +826,36 @@ button small{display:block;font-weight:400;font-size:12px;color:#b4c4da}
 [hidden]{display:none!important}#grid{display:grid;column-gap:6px}#list .head{padding:0;text-align:left;font-size:26px}#list .head span{display:inline;margin-left:10px;font-size:17px;color:#fff}#list .head small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
 h2{font-size:15px;margin:22px 0 8px}h2 small{display:block;font-size:13px;font-weight:400;color:#b4c4da}
 .row{display:flex;align-items:center}.row .when{flex:0 0 112px;padding-right:8px;white-space:nowrap;font-size:13px;color:#b4c4da}
-.row .block{flex:1;min-height:34px;flex-direction:row;gap:14px}.row.tall .block{min-height:64px}
+.row .block{flex:1;min-height:34px;flex-direction:row;justify-content:flex-start;gap:12px;padding-left:6px}.row.tall .block{min-height:64px}
 .row .block b{flex:0 0 52px;text-align:right;font-size:17px}.row .block span{flex:0 0 60px;font-size:15px;font-variant-numeric:tabular-nums}
+.row .block em{flex:1;text-align:right;padding-right:12px;font-style:normal;font-size:14px;white-space:nowrap}.row .windy em{color:#ffd27a;font-weight:700}
+.key{display:flex;gap:12px;margin:0 0 4px;padding-left:118px;font-size:12px;color:#b4c4da}.key span{flex:0 0 52px;text-align:right}.key span+span{flex-basis:60px;text-align:left}.key span:last-child{flex:1;padding-right:12px;text-align:right}
 .head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b4c4da}
 .time{font-size:13px;color:#b4c4da;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .block b{font-size:16px}.block span{font-size:13px}
 .note{margin:22px 0 0;font-size:13px;color:#b4c4da;overflow-wrap:anywhere}a{color:#8cc4f5}
-</style></head><body><h1 id="title"></h1><p id="sum"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
+</style></head><body><h1 id="title"></h1><p id="sum"></p><p id="wind"></p><div id="tools"><button id="refresh">Refresh forecast</button><button id="update">Update widget</button></div><p id="status" role="status"></p><div id="days"></div><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><div id="list"></div><div id="grid"></div>
 <p class="note" id="about"></p>
 <p class="note">Each box shows the chance of 0.01 in or more and the average rain. The bluer the box, the heavier the rain per hour, and gray means none to measure. The day buttons are colored the same way by the day's inches. An hour's chance is usually lower than the whole day's.</p>
+<p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
 <p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. San Jose amounts are scaled to its airport gauge. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
 <p class="note" id="credits"></p><script>{
 let D=__DATA__
 const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
-const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount)}
+const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.gust)add(e,"em",b.gust);if(b.windy)e.classList.add("windy")}
 let day=D.days[0].key,view=D.view
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
 $("title").textContent=D.place+", "+d.name+" "+d.date
-$("sum").textContent=d.summary
+$("sum").textContent=d.summary;$("wind").textContent=d.wind;$("wind").hidden=!d.wind
 $("about").textContent=(wide?"Each column is one model, in its own forecast blocks. "+(d.rest?"The block under way includes rain that may already have fallen, so no total is given for the rest of today. Tap Blend for that.":"The line at the top is the blend."):d.rest?"":D.recipe+" "+d.spread)+(d.rest&&!wide?"":D.missing)
 for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
 const l=$("list"),g=$("grid");l.textContent=g.textContent="";l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
-for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about)
+for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
 for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");const b=add(e,"div","","block");paint(b,r)}}
 return}
 g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
@@ -912,7 +954,7 @@ async function showDays(f, now, advanced) {
     Safari.open(request.url)
     return false
   }
-  await view.loadHTML(PAGE.replace("__DATA__", () => inPage(data)))
+  await view.loadHTML(PAGE.replace("__WINDY__", WINDY).replace("__DATA__", () => inPage(data)))
   await view.present(true)
   if (work) await work // an update under way when the page is closed still finishes
 }
