@@ -1,0 +1,37 @@
+# Road flooding chances for the forecast page. Runs after each 6-hourly run of the Weather Service's blend and
+# puts one file, flooding.json, on the "data" branch, replacing the one before.
+name: Flooding chances
+on:
+  schedule:
+    - cron: "20 1,7,13,19 * * *" # 5:20 and 11:20 AM and PM Pacific, an hour later in summer; GitHub can start late
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: flooding
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Get the code
+        run: git clone --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" code
+      - name: Work out the chances
+        run: |
+          python3 -m venv env
+          env/bin/pip install --quiet --only-binary :all: -r code/flooding/requirements.txt
+          mkdir out
+          for try in 1 2 3; do
+            env/bin/python code/flooding/update.py out/flooding.json && break
+            [ $try = 3 ] || sleep 600
+          done
+          test -s out/flooding.json
+      - name: Put them on the data branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init --quiet --initial-branch data
+          git add flooding.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Flooding chances $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --quiet --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" data

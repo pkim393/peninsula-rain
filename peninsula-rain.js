@@ -24,9 +24,10 @@
 // needs, then loads this file. There, config.runsInBrowser is set and no widget is drawn.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 19
+const VERSION = 20
 const ON_WEB = !!config.runsInBrowser
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
+const FLOOD_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/data/flooding.json" // written by flooding/update.py, 4 times a day
 const LAST_LINE = "// End of Peninsula Rain" // a download without it was cut off
 const DEFAULT_PLACE = "San Mateo" // until one is picked on the page
 const PLACES = {
@@ -100,6 +101,7 @@ const MOST_OF_A_DAY = 18 * HOUR // a shorter "rest of today" keeps the raw chanc
 const REUSE = ON_WEB ? HOUR / 4 : HOUR // a saved forecast younger than this is used as it is
 const JUST_NOW = HOUR / 60 // the same, after a tap on Refresh
 const TOO_OLD = 48 * HOUR // an older one is not shown at all
+const FLOOD_WORTH_A_LINE = 0.25 // the chance of road flooding that also gets a line at the top of the page
 const HOURLY_MODEL = "ncep_nbm_conus"
 // Each run has true hourly values for at least 35 hours, then 6-hour totals spread evenly over the hours.
 // One hour less, because the run time can update a little before the values do.
@@ -360,6 +362,34 @@ function restOfToday(day, now, hours) {
   // One wet hour makes the next likelier, so the hours are not independent, nor is the highest one enough.
   const dry = chances.slice(1).reduce((a, c) => a * Math.max(1 - c, 0.001) ** SEPARATE, 1 - chances[0])
   return { inches: left.reduce((a, r) => a + r.inches, 0), chance: 1 - dry }
+}
+
+// Road flooding chances for 101 and 280, today and tomorrow, with the map to draw them on. They come from another
+// place than the forecast and are worked out for whole counties, not the picked place. Null if missing or broken.
+async function loadFlooding(now, reuse) {
+  const files = FileManager.local()
+  const path = files.joinPath(files.documentsDirectory(), "peninsula-rain-flooding.json")
+  let saved = null
+  try {
+    if (files.fileExists(path)) saved = JSON.parse(files.readString(path))
+  } catch (e) {
+    saved = null
+  }
+  if (saved && now - saved.at < reuse) return saved.data
+  try {
+    const request = new Request(FLOOD_URL)
+    request.timeoutInterval = 8
+    const data = await request.loadJSON()
+    const chance = p => typeof p === "number" && p >= 0 && p <= 1
+    const good = data.run && data.map.miles.length > 50 && data.days.length && data.days.every(d =>
+      d.start && d.end && d.p.length === data.map.miles.length && d.p.every(chance) && Object.values(d.areas).every(chance))
+    if (!good) throw new Error("not flooding chances")
+    files.writeString(path, JSON.stringify({ at: now, data }))
+    return data
+  } catch (e) {
+    console.log("Flooding: " + e)
+    return saved && saved.data
+  }
 }
 
 async function loadForecast(place, now, reuse = REUSE) {
@@ -867,6 +897,10 @@ const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8">
 body{margin:0;padding:18px 14px 40px;background:#0b0b0d;color:#fff;font:15px/1.35 -apple-system,system-ui,sans-serif}
 #top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;margin:0 0 6px}h1{font-size:min(24px,5.8vw);line-height:1.1;margin:0;white-space:nowrap}
 select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#fff;font:600 16px/1.2 -apple-system,system-ui,sans-serif;-webkit-appearance:none;appearance:none;background:#26262a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center}select:disabled{opacity:.5}p{margin:0 0 8px}#sum,#wind{color:#62b0f5;font-size:17px;font-weight:600}#wind{color:#ffd27a;margin-top:-6px}
+#flood{display:block;width:100%;min-height:32px;margin:-6px 0 4px;padding:0;background:none;color:#ff8fc4;font-size:17px;text-align:left}
+#roads{margin-top:26px}#roads .areas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 4px}#roads .areas div{padding:8px 10px;border-radius:8px;background:#1a1a1d;font-size:13px;color:#b3b3ba;line-height:1.25}#roads .areas b{display:block;font-size:24px;line-height:1.2;color:#fff}
+#roads svg{display:block;width:100%;height:auto;margin:8px 0;border-radius:8px;background:#101a22}#roads .mile{display:flex;justify-content:space-between;gap:12px;padding:5px 10px;margin:0 0 2px;border-radius:7px;background:#1a1a1d;font-size:14px}
+#roads .scale{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:#b3b3ba}#roads .scale i{display:inline-block;width:16px;margin-right:5px;border-radius:5px;vertical-align:middle}#roads .note{margin:10px 0 0}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 6px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#26262a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b3b3ba}
@@ -885,7 +919,8 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .block b{font-size:16px}.block span{font-size:13px}
 .note{margin:22px 0 0;font-size:13px;color:#b3b3ba;overflow-wrap:anywhere}a{color:#8cc4f5}
-</style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><div id="days"></div><div id="tools"><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><button id="refresh" aria-label="Refresh forecast">Refresh</button><button id="update">Update</button></div><p id="status" role="status"></p><div id="list"></div><div id="grid"></div>
+</style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><button id="flood"></button><div id="days"></div><div id="tools"><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><button id="refresh" aria-label="Refresh forecast">Refresh</button><button id="update">Update</button></div><p id="status" role="status"></p><div id="list"></div><div id="grid"></div>
+<section id="roads"><h2>Flooding on 101 and 280<small id="floodAbout"></small></h2><div class="areas"></div><svg role="img" aria-label="Map of 101 and 280 from San Francisco to San Jose, colored by the chance of flooding on each mile"></svg><div class="scale"></div><h2>Likeliest spots</h2><div class="miles"></div><p class="note"><span id="floodNote"></span> Right now: <a href="https://quickmap.dot.ca.gov">Caltrans QuickMap</a> or <a href="https://511.org">511.org</a>. Road shapes © OpenStreetMap contributors.</p></section>
 <p class="note" id="about"></p>
 <p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
 <p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
@@ -898,13 +933,28 @@ const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
 const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.gust)add(e,"em",b.gust);if(b.windy)e.classList.add("windy")}
 let day=D.days[0].key,view=D.view
+// Flooding: drawn from numbers and names only, set as attributes and text.
+const LEVELS=[[0,"under 1%",6,"#8f4a70"],[.01,"1 to 3%",9,"#b8488a"],[.03,"3 to 6%",13,"#e85fa5"],[.06,"6 to 12%",17,"#ff9fcd"],[.12,"over 12%",22,"#ffe0ee"]]
+const draw=(to,tag,set,text)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const k in set)e.setAttribute(k,set[k]);if(text)e.textContent=text;to.append(e);return e}
+const flooding=f=>{const box=$("roads"),part=s=>box.querySelector(s),m=D.map;$("flood").hidden=!f||!f.line;box.hidden=!f;if(!f)return
+$("flood").textContent=f.line+" ↓";$("floodAbout").textContent=f.about;$("floodNote").textContent=f.note
+for(const s of [".areas","svg",".scale",".miles"])part(s).textContent=""
+for(const[c,n]of f.areas){const e=add(part(".areas"),"div");add(e,"b",c);e.append(n)}
+for(const[n,c]of f.miles){const e=add(part(".miles"),"div","","mile");add(e,"span",n);add(e,"b",c)}
+const g=part("svg");g.setAttribute("viewBox","0 0 976 "+m.height);draw(g,"path",{d:m.land,fill:"#24282d","fill-rule":"evenodd"})
+f.p.map((p,i)=>[p,i]).sort((a,b)=>a[0]-b[0]).forEach(([p,i])=>{const l=LEVELS.filter(x=>p>=x[0]).pop();draw(g,"path",{d:m.miles[i].d,fill:"none",stroke:l[3],"stroke-width":l[2],"stroke-linecap":"round","stroke-linejoin":"round"})})
+const word=(x,y,t,size,fill,end)=>draw(g,"text",{x,y,"text-anchor":end?"end":"start","font-size":size,"font-weight":600,fill,stroke:"#24282d","stroke-width":7,"paint-order":"stroke"},t)
+for(const[n,x,y]of m.towns)n==="San Jose"?word(964,y+64,n,32,"#b3b3ba",true):word(x+18,y,n,32,"#b3b3ba")
+word(318,388,"101",32,"#fff");word(318,600,"280",32,"#fff")
+for(const[,t,w,c]of LEVELS){const e=add(part(".scale"),"span"),i=add(e,"i");i.style.height=w/2.6+"px";i.style.background=c;e.append(t)}}
+$("flood").addEventListener("click",()=>$("roads").scrollIntoView({behavior:"smooth"}))
 const show=()=>{const d=D.days.find(x=>x.key===day)||D.days[0],wide=view==="advanced",cols=wide?d.models:[]
 $("title").textContent=d.name+" "+d.date
 $("sum").textContent=d.summary;$("wind").textContent=d.wind;$("wind").hidden=!d.wind
 $("about").textContent=(wide?"Each column is one model, in its own forecast blocks. "+(d.rest?"The block under way includes rain that may already have fallen, so no total is given for the rest of today. Tap Blend for that.":"The line at the top is the blend."):d.rest?"":D.recipe+" "+d.spread)+(d.rest&&!wide?"":D.missing)
 for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===view)
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
-const l=$("list"),g=$("grid");l.textContent=g.textContent="";if(wide)$("about").textContent+=D.leftOut;l.hidden=wide;g.hidden=!wide
+const l=$("list"),g=$("grid");l.textContent=g.textContent="";flooding(d.flood);if(wide)$("about").textContent+=D.leftOut;l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
 for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");add(k,"span");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
 for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r);e.style.background="linear-gradient(90deg,#155fca "+r.bar+"%,#1a1a1d "+r.bar+"%)"}}
@@ -937,9 +987,9 @@ window.receive=(data,words,done)=>{if(data){D=data;build()}free(true);if(done)$(
 }</script></body></html>`
 
 // Everything the page shows.
-async function pageData(f, now, advanced) {
+async function pageData(f, now, advanced, reuse = REUSE) {
   const hours = f.hours
-  const waiting = await updateWaiting(now)
+  const [waiting, flooding] = await Promise.all([updateWaiting(now), loadFlooding(now, reuse)])
   return {
     place: f.place, places: LISTED.includes(f.place) ? LISTED : [f.place, ...LISTED], view: advanced ? "advanced" : "blend",
     loaded: "Loaded " + clock(f.at) + ".", updates: !!UPDATE_URL && !ON_WEB, waiting, end: hourName(f.days[0].end),
@@ -955,7 +1005,28 @@ async function pageData(f, now, advanced) {
       "The place you pick at the top is saved, and the Home Screen widget follows it the next time iOS refreshes the widget. " +
       "A widget with a place typed in Edit Widget, under Parameter, keeps that place.",
     credits: CREDITS + (ON_WEB ? "\n\nFor personal, noncommercial use. Version " + VERSION + "." : UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
-    days: f.days.map(d => dayDetail(f, d, now)),
+    days: f.days.map(d => ({ ...dayDetail(f, d, now), flood: dayFlooding(flooding, d) })),
+    map: flooding && flooding.map,
+  }
+}
+
+const chanceWords = p => (p < 0.01 ? "under 1%" : Math.round(p * 100) + "%")
+
+// The flooding part of one day, or null for days without an estimate.
+function dayFlooding(flooding, day) {
+  const d = flooding && flooding.days.find(x => Date.parse(x.end) === day.end)
+  if (!d) return null
+  const top = Math.max(...Object.values(d.areas))
+  const likeliest = d.p.map((p, i) => ({ p, ...flooding.map.miles[i] })).sort((a, b) => b.p - a.p).slice(0, 5)
+  return {
+    line: top < FLOOD_WORTH_A_LINE ? "" : "Flooding on 101 or 280: up to " + chanceWords(top),
+    areas: Object.entries(d.areas).map(([name, p]) => [chanceWords(p), name]),
+    miles: likeliest.map(m => [m.road + " near " + m.near, chanceWords(m.p)]),
+    p: d.p,
+    about: "The chance that someone reports flooding on 101 or 280 somewhere in each county" + (day.label === "Today" ? ", earlier today included." : " that day.") +
+      (d.rough ? " This far ahead it is a rougher guess." : ""),
+    note: "From the " + clock(Date.parse(flooding.run)) + " Weather Service forecast" + (flooding.gaps ? " and radar with a few hours missing" : "") +
+      ". A personal estimate from past storms, not a safety warning. El Camino and city streets aren't in it, and a road can flood without being on this list. Never drive into water.",
   }
 }
 
@@ -967,7 +1038,7 @@ async function refreshed(place) {
   const f = await loadForecast(place, now, JUST_NOW)
   if (!f.ready) return [null, "Couldn't load a forecast. Check your connection and try again."]
   const fresh = f.loaded.filter(m => m && now - m.at < JUST_NOW).length
-  const data = await pageData(f, now, false)
+  const data = await pageData(f, now, false, JUST_NOW)
   if (!fresh) return [data, "Couldn't reach the forecast service. This is the forecast loaded " + clock(f.at) + "."]
   if (fresh < MODELS.length) return [data, "Some of the forecast is new, but not every model loaded. Try again in a few minutes."]
   return [data, "You have the latest forecast, loaded " + clock(f.at) + "."]
