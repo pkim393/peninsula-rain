@@ -24,7 +24,7 @@
 // needs, then loads this file. There, config.runsInBrowser is set and no widget is drawn.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 20
+const VERSION = 21
 const ON_WEB = !!config.runsInBrowser
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const FLOOD_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/data/flooding.json" // written by flooding/update.py, 4 times a day
@@ -312,7 +312,7 @@ async function loadHours(place, now, reuse) {
   } catch (e) {
     saved = null
   }
-  if (!saved || now - saved.at >= reuse || !saved.hourly.wind_gusts_10m) {
+  if (!saved || now - saved.at >= reuse || !saved.hourly.wind_speed_10m) {
     try {
       const [lat, lon] = PLACES[place]
       const get = path => {
@@ -324,11 +324,11 @@ async function loadHours(place, now, reuse) {
       const run = (await get("data/" + HOURLY_MODEL + "/static/meta.json")).last_run_initialisation_time * 1000
       if (!(run > 0)) throw new Error("no run time")
       const data = await get("v1/forecast?latitude=" + lat + "&longitude=" + lon + "&models=" + HOURLY_MODEL +
-        "&hourly=precipitation,precipitation_probability,wind_gusts_10m&wind_speed_unit=mph&forecast_days=3&timezone=GMT&timeformat=unixtime")
+        "&hourly=precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&forecast_days=3&timezone=GMT&timeformat=unixtime")
       check(data)
       if (data.hourly.precipitation_probability.some(v => v > 100)) throw new Error("impossible chance")
       // Rain counts even without wind, but wind in another unit would mislead.
-      if (!data.hourly.wind_gusts_10m || !["mp/h", "mph"].includes(data.hourly_units.wind_gusts_10m)) data.hourly.wind_gusts_10m = []
+      for (const k of ["wind_speed_10m", "wind_gusts_10m"]) if (!data.hourly[k] || !["mp/h", "mph"].includes(data.hourly_units[k])) data.hourly[k] = []
       saved = { at: now, run, hourly: data.hourly }
       files.writeString(path, JSON.stringify(saved))
     } catch (e) {
@@ -336,10 +336,11 @@ async function loadHours(place, now, reuse) {
     }
   }
   if (!saved || now - saved.run > HOURLY_TOO_OLD) return null
-  // Rain is a total for the hour up to each time, gusts are for the time itself: take the stronger end of the hour.
+  // Rain is a total for the hour up to each time, wind is for the time itself: take the stronger end of the hour.
   const gusts = saved.hourly.wind_gusts_10m || []
-  const gust = i => {
-    const known = [gusts[i - 1], gusts[i]].filter(v => typeof v === "number" && v >= 0 && v < 200)
+  const steady = saved.hourly.wind_speed_10m || []
+  const strongest = (wind, i) => {
+    const known = [wind[i - 1], wind[i]].filter(v => typeof v === "number" && v >= 0 && v < 200)
     return known.length ? Math.round(Math.max(...known)) : null
   }
   const rain = {}
@@ -347,7 +348,7 @@ async function loadHours(place, now, reuse) {
     const mm = saved.hourly.precipitation[i]
     const chance = saved.hourly.precipitation_probability[i]
     if (t * 1000 > saved.run + HOURLY_REACH || typeof mm !== "number" || typeof chance !== "number") return
-    rain[t * 1000 - HOUR] = { inches: Math.max(0, mm) / 25.4, chance: chance / 100, gust: gust(i) }
+    rain[t * 1000 - HOUR] = { inches: Math.max(0, mm) / 25.4, chance: chance / 100, wind: strongest(steady, i), gust: strongest(gusts, i) }
   })
   return { run: saved.run, rain }
 }
@@ -848,6 +849,8 @@ function dayDetail(f, day, now) {
   const byBlock = []
   // "3–4 PM", "11 AM–12 PM", or "Sat 10–11 PM" for the evening before.
   const span = (a, b) => (weekday(a) !== day.name ? weekday(a) + " " : "") + hourSpan(a, b)
+  // The same in the narrow column of the hourly rows, with 11 PM–12 AM as "11 PM–12".
+  const short = h => span(h, h + HOUR).replace(/–12 [AP]M$/, m => (/ [AP]M–/.test(span(h, h + HOUR)) ? "–12" : m))
   for (let t = first; t < last; t += BLOCK) {
     const b = block(t, BLOCK, blend(MODELS.map((m, i) => (day.blend && !day.rain[i] ? null : part(i, t, BLOCK)))))
     mixed.push(b)
@@ -855,7 +858,7 @@ function dayDetail(f, day, now) {
     for (let h = Math.max(t, Math.floor(now / HOUR) * HOUR); h < t + BLOCK; h += HOUR) left.push(h)
     const rain = f.hours && f.hours.rain
     if (rain && !byBlock.length && left.every(h => rain[h])) {
-      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: span(h, h + HOUR), gust: rain[h].gust === null ? "" : rain[h].gust + " mph", windy: windyRain(rain[h]), raw: rain[h] })
+      for (const h of left) byHour.push({ ...block(h, HOUR, rain[h]), time: span(h, h + HOUR), short: short(h), hour: true, amount: amount(rain[h]), wind: rain[h].wind === null ? "–" : rain[h].wind, gust: rain[h].gust === null ? "–" : rain[h].gust, windy: windyRain(rain[h]), raw: rain[h] })
     } else byBlock.push({ ...b, time: span(t, t + BLOCK), tall: true })
   }
   const parts = []
@@ -912,8 +915,8 @@ button small{display:block;font-weight:400;font-size:12px;color:#b3b3ba}
 h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}h2 small{display:block;font-size:13px;font-weight:400;color:#b3b3ba}
 .row,.key{display:grid;grid-template-columns:112px 44px 50px 52px;justify-content:space-between;align-items:center;padding:0 12px 0 10px;text-align:right}.key{margin:0 0 4px;font-size:12px;color:#b3b3ba}
 .row{width:100%;min-height:30px;margin:0 0 2px;border-radius:7px;color:#fff;font-weight:400;font-size:15px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}.row.tall{min-height:44px}
-.row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy em{color:#ffdc94;font-weight:700}
-@media(max-width:359px){#tools button{padding:0 5px;font-size:12px}.row,.key{grid-template-columns:100px 40px 44px 46px;padding:0 6px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
+.row.hour,.key.hour{grid-template-columns:92px 46px 40px 76px}.key small{display:block;font-size:11px;color:#8e8e96}.key{line-height:1.2}.row i{font-style:normal;font-size:15px}.row.hour em{font-size:15px;color:#b3b3ba}.row .when{text-align:left;font-size:13px}.row b{font-size:16px}.row em{font-style:normal;font-size:14px}.row.windy.hour{--rest:#3d3010;box-shadow:inset 0 0 0 1.5px #d9a93c}.yellow{margin:6px 0 0;font-size:13px;color:#ffdc94}.row.windy.hour em{color:#ffdc94;font-weight:700}
+@media(max-width:359px){#tools button{padding:0 5px;font-size:12px}.row,.key{grid-template-columns:100px 40px 44px 46px;padding:0 6px}.row.hour,.key.hour{grid-template-columns:80px 42px 34px 70px;padding:0 6px}.row.hour i,.row.hour em{font-size:13px}.row.hour .when{letter-spacing:-.4px}.row{font-size:13px}.row b{font-size:14px}.row em,.row .when{font-size:12px}}
 .head{padding:0 0 10px;text-align:center;font-weight:600}.head span{display:block;font-weight:400;font-size:13px;color:#b3b3ba}
 .time{font-size:13px;color:#b3b3ba;transform:translateY(-9px);white-space:nowrap}.time i{display:block;font-style:normal;font-size:11px}
 .block{margin-bottom:3px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
@@ -923,7 +926,7 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 <section id="roads"><h2>Flooding on 101 and 280<small id="floodAbout"></small></h2><div class="areas"></div><svg role="img" aria-label="Map of 101 and 280 from San Francisco to San Jose, colored by the chance of flooding on each mile"></svg><div class="scale"></div><h2>Likeliest spots</h2><div class="miles"></div><p class="note"><span id="floodNote"></span> Right now: <a href="https://quickmap.dot.ca.gov">Caltrans QuickMap</a> or <a href="https://511.org">511.org</a>. Road shapes © OpenStreetMap contributors.</p></section>
 <p class="note" id="about"></p>
 <p class="note">Each row shows the chance of 0.01 in or more and the average rain. The blue bar is that rain: the longer, the heavier, and it fills the row at __HEAVY__ in an hour. A 6-hour block goes by its average hour. The day buttons, and the boxes in Advanced, get bluer with more rain, and gray means none to measure. An hour's chance is usually lower than the whole day's.</p>
-<p class="note">Gusts are the strongest forecast at either end of the hour. They turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
+<p class="note">Wind is the steady wind, the number most weather apps show, and gusts are the short bursts on top of it. Both are the stronger forecast at either end of the hour. Rows turn yellow when rain is more likely than not and gusts reach __WINDY__ mph, enough to blow the rain around. Real gusts can be a good deal stronger, above all in open places near the water.</p>
 <p class="note" id="hours"></p>
 <p class="note"><span id="saved"></span> The two San Francisco places have their own hours, but the 3-model blend is too coarse to tell them apart, so days without hours show the same numbers for both.</p>
 <p class="note">None of the three models gives true hourly detail. Their whole-day chances are corrected for how past forecasts turned out; their boxes are not. Amounts for San Jose, SJC and Sunnyvale are scaled to the gauge at SJC. Days run from <span class="end"></span> to <span class="end"></span>, because the models' blocks end there and not at midnight.</p>
@@ -931,13 +934,13 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 let D=__DATA__
 const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
-const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.gust)add(e,"em",b.gust);if(b.windy)e.classList.add("windy")}
+const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.hour){const w=add(e,"i",b.wind+" / ");add(w,"em",b.gust)}if(b.windy)e.classList.add("windy")}
 let day=D.days[0].key,view=D.view
 // Flooding: drawn from numbers and names only, set as attributes and text.
 const LEVELS=[[0,"under 1%",6,"#8f4a70"],[.01,"1 to 3%",9,"#b8488a"],[.03,"3 to 6%",13,"#e85fa5"],[.06,"6 to 12%",17,"#ff9fcd"],[.12,"over 12%",22,"#ffe0ee"]]
 const draw=(to,tag,set,text)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const k in set)e.setAttribute(k,set[k]);if(text)e.textContent=text;to.append(e);return e}
 const flooding=f=>{const box=$("roads"),part=s=>box.querySelector(s),m=D.map;$("flood").hidden=!f||!f.line;box.hidden=!f;if(!f)return
-$("flood").textContent=f.line+" ↓";$("floodAbout").textContent=f.about;$("floodNote").textContent=f.note
+$("flood").textContent=f.line+", see map";$("floodAbout").textContent=f.about;$("floodNote").textContent=f.note
 for(const s of [".areas","svg",".scale",".miles"])part(s).textContent=""
 for(const[c,n]of f.areas){const e=add(part(".areas"),"div");add(e,"b",c);e.append(n)}
 for(const[n,c]of f.miles){const e=add(part(".miles"),"div","","mile");add(e,"span",n);add(e,"b",c)}
@@ -956,8 +959,9 @@ for(const b of $("view").children)b.setAttribute("aria-pressed",b.dataset.v===vi
 for(const b of $("days").children)b.setAttribute("aria-pressed",b.dataset.k===d.key)
 const l=$("list"),g=$("grid");l.textContent=g.textContent="";flooding(d.flood);if(wide)$("about").textContent+=D.leftOut;l.hidden=wide;g.hidden=!wide
 if(!wide){const h=add(l,"div",d.chance,"head");add(h,"span",d.amount);add(h,"small",d.whole)
-for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.gust)){const k=add(l,"div","","key");add(k,"span");for(const w of ["Chance","Rain","Gusts"])add(k,"span",w)}
-for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":""));add(e,"div",r.time,"when");paint(e,r);e.style.background="linear-gradient(90deg,#155fca "+r.bar+"%,#1a1a1d "+r.bar+"%)"}}
+for(const p of d.parts){const t=add(l,"h2",p.title);if(p.about)add(t,"small",p.about);if(p.rows.some(r=>r.hour)){const k=add(l,"div","","key hour");add(k,"span");for(const[w,u]of [["Chance"],["Rain","in"],["Wind / gusts","mph"]]){const e=add(k,"span",w);if(u)add(e,"small",u)}}
+for(const r of p.rows){const e=add(l,"div","","row"+(r.tall?" tall":"")+(r.hour?" hour":""));add(e,"div",r.short||r.time,"when");paint(e,r);e.style.background="linear-gradient(90deg,#155fca "+r.bar+"%,var(--rest,#1a1a1d) "+r.bar+"%)"}
+if(p.rows.some(r=>r.windy))add(l,"p","Yellow rows are windy rain: at least a 50% chance, with gusts of __WINDY__ mph or more.","yellow")}
 return}
 g.style.gridTemplateColumns="62px repeat("+cols.length+",1fr)";g.style.gridTemplateRows="auto repeat("+(d.times.length-1)+",46px) 20px"
 add(g,"div")
@@ -1099,7 +1103,7 @@ async function showDays(f, now, advanced, own) {
     Safari.open(request.url)
     return false
   }
-  await view.loadHTML(PAGE.replace("__WINDY__", WINDY).replace("__HEAVY__", HEAVY_HOUR).replace("__DATA__", () => inPage(data)))
+  await view.loadHTML(PAGE.replace(/__WINDY__/g, WINDY).replace("__HEAVY__", HEAVY_HOUR).replace("__DATA__", () => inPage(data)))
   await view.present(true)
   if (work) await work // an update under way when the page is closed still finishes
 }
