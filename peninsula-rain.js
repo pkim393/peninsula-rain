@@ -24,7 +24,7 @@
 // needs, then loads this file. There, config.runsInBrowser is set and no widget is drawn.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 22
+const VERSION = 23
 const ON_WEB = !!config.runsInBrowser
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const FLOOD_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/data/flooding.json" // written by flooding/update.py, 4 times a day
@@ -98,7 +98,7 @@ const ZONE = "America/Los_Angeles"
 const HOUR = 3600000
 const BLOCK = 6 * HOUR
 const MOST_OF_A_DAY = 18 * HOUR // a shorter "rest of today" keeps the raw chance
-const REUSE = ON_WEB ? HOUR / 4 : HOUR // a saved forecast younger than this is used as it is
+const REUSE = config.runsInWidget ? HOUR : HOUR / 4 // a saved forecast younger than this is used as it is, on the page a newer one
 const JUST_NOW = HOUR / 60 // the same, after a tap on Refresh
 const TOO_OLD = 48 * HOUR // an older one is not shown at all
 const FLOOD_WORTH_A_LINE = 0.25 // the chance of road flooding that also gets a line at the top of the page
@@ -311,15 +311,18 @@ async function loadModel(model, place, now, reuse) {
 async function loadHours(place, now, reuse) {
   const files = FileManager.local()
   const path = files.joinPath(files.documentsDirectory(), `peninsula-rain-${place}-hours.json`)
+  const [lat, lon] = PLACES[place]
+  // Kept with the saved copy, so one from a version that asked for less is never taken for a full one.
+  const asked = "v1/forecast?latitude=" + lat + "&longitude=" + lon + "&models=" + HOURLY_MODEL +
+    "&hourly=precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&past_days=1&forecast_days=5&timezone=GMT&timeformat=unixtime"
   let saved = null
   try {
     if (files.fileExists(path)) saved = JSON.parse(files.readString(path))
   } catch (e) {
     saved = null
   }
-  if (!saved || now - saved.at >= reuse || !saved.hourly.wind_speed_10m) {
+  if (!saved || now - saved.at >= reuse || saved.asked !== asked) {
     try {
-      const [lat, lon] = PLACES[place]
       const get = path => {
         const request = new Request("https://api.open-meteo.com/" + path)
         request.timeoutInterval = 8
@@ -328,13 +331,12 @@ async function loadHours(place, now, reuse) {
       // The run time comes first, so newer values can only be paired with an older run time.
       const run = (await get("data/" + HOURLY_MODEL + "/static/meta.json")).last_run_initialisation_time * 1000
       if (!(run > 0)) throw new Error("no run time")
-      const data = await get("v1/forecast?latitude=" + lat + "&longitude=" + lon + "&models=" + HOURLY_MODEL +
-        "&hourly=precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&past_days=1&forecast_days=5&timezone=GMT&timeformat=unixtime")
+      const data = await get(asked)
       check(data)
       if (data.hourly.precipitation_probability.some(v => v > 100)) throw new Error("impossible chance")
       // Rain counts even without wind, but wind in another unit would mislead.
       for (const k of ["wind_speed_10m", "wind_gusts_10m"]) if (!data.hourly[k] || !["mp/h", "mph"].includes(data.hourly_units[k])) data.hourly[k] = []
-      saved = { at: now, run, hourly: data.hourly }
+      saved = { at: now, asked, run, hourly: data.hourly }
       files.writeString(path, JSON.stringify(saved))
     } catch (e) {
       console.log("Hourly: " + e)
@@ -1257,7 +1259,8 @@ async function compareDays(f, now, reuse) {
       const tomorrow = next && next.blend && { inches: next.blend.inches, gust: top(end(0), end(1)) }
       const stormName = storm === key(-1) ? "yesterday" : storm && short(storm)
       const a = storm && today && versus(today, before)
-      const b = today && tomorrow && versus(tomorrow, today)
+      // Forecasts often miss the strongest gusts, so tomorrow's is held against today's from the same feed, not a reading.
+      const b = today && tomorrow && versus(tomorrow, station ? { inches: today.inches, gust: top(begun, end(0)) } : today)
       if (a) lines.push(["Today vs " + stormName, a.join(", ")])
       if (b) lines.push(["Tomorrow vs today", b.join(", ")])
       if (a) rows.push([storm === key(-1) ? "Yesterday" : stormName, amount(before.inches), mph(before.gust)])
@@ -1265,6 +1268,7 @@ async function compareDays(f, now, reuse) {
         rows.push([over ? "Today" : "Today so far", amount(sofar.inches), mph(sofar.gust)])
         if (!over) rows.push(["Today in all", amount(today.inches), mph(today.gust)])
       }
+      if (b && station) rows.push(["Today by estimate", amount(today.inches), mph(top(begun, end(0)))])
       if (b) rows.push(["Tomorrow", amount(tomorrow.inches), mph(tomorrow.gust)])
     }
 
@@ -1293,7 +1297,7 @@ async function compareDays(f, now, reuse) {
       lines, rows, changes,
       note: "All for " + f.place + ". Today in all adds what is still forecast. " +
         (rows.length ? "Rain that fell is by weather radar, which can lag an hour and miss some. " +
-          (station ? "Past gusts were measured at the airport, and forecasts often miss the strongest ones. " :
+          (station ? "Past gusts were measured at the airport. Forecasts often miss the strongest ones, so tomorrow's wind is compared with today's hourly estimate, not with the reading. " :
             "No station here measures every gust, so past gusts are the Weather Service's hourly estimate. Real ones can be stronger. ") : "") +
         (changes.length ? "\"Since\" compares two forecasts saved " + (ON_WEB ? "in this browser" : "on this phone") + ". " : "") +
         (rows.length ? "Radar and airport readings by way of the Iowa Environmental Mesonet." : ""),
