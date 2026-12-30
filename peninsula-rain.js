@@ -24,7 +24,7 @@
 // needs, then loads this file. There, config.runsInBrowser is set and no widget is drawn.
 
 // For every new version, raise VERSION by one. Phones compare it with the file at UPDATE_URL.
-const VERSION = 23
+const VERSION = 24
 const ON_WEB = !!config.runsInBrowser
 const UPDATE_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/main/peninsula-rain.js" // where the newest copy of this file is; empty hides the update button
 const FLOOD_URL = "https://raw.githubusercontent.com/pkim393/peninsula-rain/data/flooding.json" // written by flooding/update.py, 4 times a day
@@ -377,7 +377,7 @@ function restOfToday(day, now, hours) {
   return { inches: left.reduce((a, r) => a + r.inches, 0), chance: 1 - dry }
 }
 
-// Road flooding chances for 101 and 280, today and tomorrow, with the map to draw them on. They come from another
+// Road flooding chances for 101 and 280, today and tomorrow. They come from another
 // place than the forecast and are worked out for whole counties, not the picked place. Null if missing or broken.
 async function loadFlooding(now, reuse) {
   const files = FileManager.local()
@@ -1060,10 +1060,9 @@ select{min-height:44px;padding:0 28px 0 10px;border:0;border-radius:10px;color:#
 #compare{margin:0 0 10px;border-radius:10px;background:#1a1a1d;font-size:14.5px;line-height:1.35}#compare summary{position:relative;padding:8px 30px 6px 12px;list-style:none;cursor:pointer}#compare summary::-webkit-details-marker{display:none}#compare p{margin:0 0 3px}#compare p b{font-weight:600}#compare p{color:#b3b3ba}#compare p b{color:#fff}#compare summary:after{content:"▾";position:absolute;right:11px;top:8px;color:#8cc4f5}#compare[open] summary:after{content:"▴"}#compare .in{padding:0 12px 10px}#compare .in div{display:grid;grid-template-columns:1fr auto 66px;gap:0 12px;padding:5px 0;border-top:1px solid #2e2e33;font-size:14px;font-variant-numeric:tabular-nums}#compare .in div.new{grid-template-columns:1fr auto auto}#compare .in b{font-weight:600;text-align:right}
 #flood{display:block;width:100%;min-height:32px;margin:-6px 0 4px;padding:0;background:none;color:#ff8fc4;font-size:17px;text-align:left}
 #roads{margin-top:26px}#roads .areas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 4px}#roads .areas div{padding:8px 10px;border-radius:8px;background:#1a1a1d;font-size:13px;color:#b3b3ba;line-height:1.25}#roads .areas b{display:block;font-size:24px;line-height:1.2;color:#fff}
-#roads svg{display:block;width:100%;height:auto;margin:8px 0;border-radius:8px;background:#101a22}#roads .mile{display:flex;justify-content:space-between;gap:12px;padding:5px 10px;margin:0 0 2px;border-radius:7px;background:#1a1a1d;font-size:14px}
 #reports{margin-top:26px}#reports .rep{display:grid;grid-template-columns:66px 1fr;gap:0 8px;padding:7px 10px;margin:0 0 2px;border-radius:7px;background:#1a1a1d;font-size:14px;line-height:1.3;overflow-wrap:anywhere}#reports .rep i,#reports .rep small{font-style:normal;font-size:13px;color:#b3b3ba}#reports .rep small{grid-column:2}
 #reports summary{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 10px;margin:0 0 2px;border-radius:7px;background:#26262a;font-size:14px;font-weight:600;list-style:none;cursor:pointer}#reports summary::-webkit-details-marker{display:none}#reports summary span{font-weight:400;color:#b3b3ba}#reports summary span:after{content:" ▾"}#reports [open] summary span:after{content:" ▴"}
-#roads .scale{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:#b3b3ba}#roads .scale i{display:inline-block;width:16px;margin-right:5px;border-radius:5px;vertical-align:middle}#roads .note{margin:10px 0 0}
+#roads .note{margin:10px 0 0}
 #days{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 6px;padding:0 14px}
 button{flex:none;min-width:58px;min-height:48px;border:0;border-radius:10px;background:#26262a;color:#fff;font:600 15px/1.2 -apple-system,system-ui,sans-serif}
 button small{display:block;font-weight:400;font-size:12px;color:#b3b3ba}
@@ -1085,7 +1084,7 @@ h2{font-size:15px;margin:8px 0 4px}#list .tall+h2,#list .row+h2{margin-top:16px}
 .block b{font-size:16px}.block span{font-size:13px}
 .note{margin:22px 0 0;font-size:13px;color:#b3b3ba;overflow-wrap:anywhere}a{color:#8cc4f5}
 </style></head><body><div id="top"><select id="place" aria-label="Place"></select><h1 id="title"></h1></div><p id="sum"></p><p id="wind"></p><button id="flood"></button><details id="compare"><summary></summary><div class="in"></div></details><div id="days"></div><div id="tools"><div id="view"><button data-v="blend">Blend</button><button data-v="advanced">Advanced</button></div><button id="refresh" aria-label="Refresh forecast">Refresh</button><button id="update">Update</button></div><div id="line"><p id="status" role="status"></p><button id="ask" aria-label="How to read this page">?</button></div><div id="list"></div><div id="grid"></div>
-<section id="roads"><h2>Flooding on 101 and 280</h2><div class="areas"></div><svg role="img" aria-label="Map of 101 and 280 from San Francisco to San Jose, colored by the chance of flooding on each mile"></svg><div class="scale"></div><h2>Likeliest spots</h2><div class="miles"></div><p class="note">An estimate, not a warning. Never drive into water. Right now: <a href="https://quickmap.dot.ca.gov">Caltrans QuickMap</a> or <a href="https://511.org">511.org</a>. Road shapes © OpenStreetMap contributors.</p></section>
+<section id="roads"><h2>Chance of a flood report on 101 or 280</h2><div class="areas"></div><p class="note"><b>Roads flood without reports too, and a big storm floods many more places.</b> Never drive into water. Right now: <a href="https://quickmap.dot.ca.gov">Caltrans QuickMap</a> or <a href="https://511.org">511.org</a>.</p></section>
 <section id="reports"><h2>Recent flood reports<small></small></h2><div></div></section>
 <p class="note" id="missing"></p>
 <dialog id="help" aria-label="How to read this page"><h2>Hourly rows</h2>
@@ -1106,20 +1105,12 @@ const $=i=>document.getElementById(i)
 const add=(to,tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;to.append(e);return e}
 const paint=(e,b)=>{e.style.background=b.color;add(e,"b",b.chance);if(b.amount)add(e,"span",b.amount);if(b.hour){const w=add(e,"i",b.wind+" / ");add(w,"em",b.gust)}if(b.windy)e.classList.add("windy")}
 let day=D.days[0].key,view=D.view
-// Flooding: drawn from numbers and names only, set as attributes and text.
-const LEVELS=[[0,"under 1%",6,"#8f4a70"],[.01,"1 to 3%",9,"#b8488a"],[.03,"3 to 6%",13,"#e85fa5"],[.06,"6 to 12%",17,"#ff9fcd"],[.12,"over 12%",22,"#ffe0ee"]]
-const draw=(to,tag,set,text)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const k in set)e.setAttribute(k,set[k]);if(text)e.textContent=text;to.append(e);return e}
-const flooding=f=>{const box=$("roads"),part=s=>box.querySelector(s),m=D.map;$("flood").hidden=!f||!f.line;box.hidden=$("floodHelp").hidden=!f;if(!f)return
-$("flood").textContent=f.line+", see map";$("floodAbout").textContent=f.about;$("floodNote").textContent=f.note
-for(const s of [".areas","svg",".scale",".miles"])part(s).textContent=""
+// Flooding: numbers and names only, set as text.
+const flooding=f=>{const box=$("roads"),part=s=>box.querySelector(s);$("flood").hidden=!f||!f.line;box.hidden=$("floodHelp").hidden=!f;if(!f)return
+$("flood").textContent=f.line;$("floodAbout").textContent=f.about;$("floodNote").textContent=f.note
+part(".areas").textContent=""
 for(const[c,n]of f.areas){const e=add(part(".areas"),"div");add(e,"b",c);e.append(n)}
-for(const[n,c]of f.miles){const e=add(part(".miles"),"div","","mile");add(e,"span",n);add(e,"b",c)}
-const g=part("svg");g.setAttribute("viewBox","0 0 976 "+m.height);draw(g,"path",{d:m.land,fill:"#24282d","fill-rule":"evenodd"})
-f.p.map((p,i)=>[p,i]).sort((a,b)=>a[0]-b[0]).forEach(([p,i])=>{const l=LEVELS.filter(x=>p>=x[0]).pop();draw(g,"path",{d:m.miles[i].d,fill:"none",stroke:l[3],"stroke-width":l[2],"stroke-linecap":"round","stroke-linejoin":"round"})})
-const word=(x,y,t,size,fill,end)=>draw(g,"text",{x,y,"text-anchor":end?"end":"start","font-size":size,"font-weight":600,fill,stroke:"#24282d","stroke-width":7,"paint-order":"stroke"},t)
-for(const[n,x,y]of m.towns)n==="San Jose"?word(964,y+64,n,32,"#b3b3ba",true):word(x+18,y,n,32,"#b3b3ba")
-word(318,388,"101",32,"#fff");word(318,600,"280",32,"#fff")
-for(const[,t,w,c]of LEVELS){const e=add(part(".scale"),"span"),i=add(e,"i");i.style.height=w/2.6+"px";i.style.background=c;e.append(t)}}
+}
 // How the days compare, on today's page: the words first, the numbers on a tap.
 const compare=on=>{const box=$("compare"),C=D.compared,top=box.querySelector("summary"),to=box.querySelector(".in");box.hidden=!C||!on;$("compareHelp").hidden=!C;if(C)$("compareHelp").querySelector("p").textContent=C.note;top.textContent=to.textContent="";if(box.hidden)return
 for(const[a,b]of C.lines){const e=add(top,"p",a+": ");add(e,"b",b)};
@@ -1194,7 +1185,6 @@ async function pageData(f, now, advanced, reuse = REUSE) {
       "A widget with a place typed in Edit Widget, under Parameter, keeps that place.",
     credits: CREDITS + (ON_WEB ? "\n\nFor personal, noncommercial use. Version " + VERSION + "." : UPDATE_URL ? "\n\nWidget version " + VERSION + "." : ""),
     days: f.days.map(d => ({ ...dayDetail(f, d, now), flood: dayFlooding(flooding, d) })),
-    map: flooding && flooding.map,
     reports: reports && reportDays(reports, now),
     compared,
   }
@@ -1230,6 +1220,10 @@ async function compareDays(f, now, reuse) {
     const mph = v => (typeof v !== "number" ? "–" : v + " mph")
     const lines = []
     const rows = []
+    // From 10 PM to midnight the page shows tomorrow already, so "today" would be unclear: the days go by name.
+    const over = !f.days.some(d => d.key === key(0))
+    const [first, second] = over ? [0, 1].map(i => named(key(i), { weekday: "short" })) : ["Today", "Tomorrow"]
+    const inText = over ? [first, second] : ["today", "tomorrow"]
 
     // SFO decides which day was the last storm, so everyone gets the same one. The numbers are the picked place's own.
     const end = i => Math.floor(localMidnight(year, month, day + i + 1) / BLOCK) * BLOCK
@@ -1244,7 +1238,6 @@ async function compareDays(f, now, reuse) {
       const storm = Object.keys(sfo || {}).filter(k => k < key(0) && sfo[k].inches >= STORM.rain && sfo[k].gust >= STORM.gust && radar[k] !== undefined).sort().pop()
       const before = storm && { inches: radar[storm], gust: station ? reading(storm) : await pastGust(f.place, ends(storm) - 24 * HOUR, ends(storm)) }
       const row = f.days.find(d => d.key === key(0))
-      const over = !row // after 10 PM the forecast has moved on to tomorrow
       const begun = end(-1)
       // A new day has no radar total at first. Later than that, one is missing and can't be guessed.
       const known = radar[key(0)] !== undefined || now - begun < 4 * HOUR
@@ -1257,19 +1250,19 @@ async function compareDays(f, now, reuse) {
       }
       const next = f.days.find(d => d.key === key(1))
       const tomorrow = next && next.blend && { inches: next.blend.inches, gust: top(end(0), end(1)) }
-      const stormName = storm === key(-1) ? "yesterday" : storm && short(storm)
+      const stormName = storm === key(-1) && !over ? "yesterday" : storm && short(storm)
       const a = storm && today && versus(today, before)
       // Forecasts often miss the strongest gusts, so tomorrow's is held against today's from the same feed, not a reading.
       const b = today && tomorrow && versus(tomorrow, station ? { inches: today.inches, gust: top(begun, end(0)) } : today)
-      if (a) lines.push(["Today vs " + stormName, a.join(", ")])
-      if (b) lines.push(["Tomorrow vs today", b.join(", ")])
-      if (a) rows.push([storm === key(-1) ? "Yesterday" : stormName, amount(before.inches), mph(before.gust)])
+      if (a) lines.push([first + " vs " + stormName, a.join(", ")])
+      if (b) lines.push([second + " vs " + inText[0], b.join(", ")])
+      if (a) rows.push([stormName === "yesterday" ? "Yesterday" : stormName, amount(before.inches), mph(before.gust)])
       if (a || b) {
-        rows.push([over ? "Today" : "Today so far", amount(sofar.inches), mph(sofar.gust)])
+        rows.push([over ? first : "Today so far", amount(sofar.inches), mph(sofar.gust)])
         if (!over) rows.push(["Today in all", amount(today.inches), mph(today.gust)])
       }
-      if (b && station) rows.push(["Today by estimate", amount(today.inches), mph(top(begun, end(0)))])
-      if (b) rows.push(["Tomorrow", amount(tomorrow.inches), mph(tomorrow.gust)])
+      if (b && station) rows.push([first + " by estimate", amount(today.inches), mph(top(begun, end(0)))])
+      if (b) rows.push([second, amount(tomorrow.inches), mph(tomorrow.gust)])
     }
 
     // Against the oldest forecast this phone remembers, as long as that is most of a day old.
@@ -1295,9 +1288,9 @@ async function compareDays(f, now, reuse) {
     if (!lines.length) return null
     return {
       lines, rows, changes,
-      note: "All for " + f.place + ". Today in all adds what is still forecast. " +
+      note: "All for " + f.place + ". " + (over ? "" : "Today in all adds what is still forecast. ") +
         (rows.length ? "Rain that fell is by weather radar, which can lag an hour and miss some. " +
-          (station ? "Past gusts were measured at the airport. Forecasts often miss the strongest ones, so tomorrow's wind is compared with today's hourly estimate, not with the reading. " :
+          (station ? "Past gusts were measured at the airport. Forecasts often miss the strongest ones, so " + inText[1] + "'s wind is compared with " + inText[0] + "'s hourly estimate, not with the reading. " :
             "No station here measures every gust, so past gusts are the Weather Service's hourly estimate. Real ones can be stronger. ") : "") +
         (changes.length ? "\"Since\" compares two forecasts saved " + (ON_WEB ? "in this browser" : "on this phone") + ". " : "") +
         (rows.length ? "Radar and airport readings by way of the Iowa Environmental Mesonet." : ""),
@@ -1335,16 +1328,13 @@ function dayFlooding(flooding, day) {
   const d = flooding && flooding.days.find(x => Date.parse(x.end) === day.end)
   if (!d) return null
   const top = Math.max(...Object.values(d.areas))
-  const likeliest = d.p.map((p, i) => ({ p, ...flooding.map.miles[i] })).sort((a, b) => b.p - a.p).slice(0, 5)
   return {
-    line: top < FLOOD_WORTH_A_LINE ? "" : "Flooding on 101 or 280: up to " + chanceWords(top),
+    line: top < FLOOD_WORTH_A_LINE ? "" : "Flood report on 101 or 280: up to " + chanceWords(top),
     areas: Object.entries(d.areas).map(([name, p]) => [chanceWords(p), name]),
-    miles: likeliest.map(m => [m.road + " near " + m.near, chanceWords(m.p)]),
-    p: d.p,
-    about: "The chance that someone reports flooding on 101 or 280 somewhere in each county" + (day.label === "Today" ? ", earlier today included." : " that day.") +
+    about: "The chance that the National Weather Service gets a flood report from anywhere on 101 or 280 in that county" + (day.label === "Today" ? ", earlier today included." : " that day.") +
       (d.rough ? " This far ahead it is a rougher guess." : ""),
     note: "From the " + clock(Date.parse(flooding.run)) + " Weather Service forecast" + (flooding.gaps ? " and radar with a few hours missing" : "") +
-      ". A personal estimate from past storms. El Camino and city streets aren't in it, and a road can flood without being on this list.",
+      ". A personal estimate from past reports, not a warning. Many floods in a big storm never get a report, so the chance of meeting water is higher. It can't reliably tell which stretch will flood. El Camino and city streets aren't in it.",
   }
 }
 
